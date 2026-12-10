@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+coverage/
+dist/
+
+# credentials — never commit these
+auth.json
+discord-vr-auth.json
+auth.json.login.json
+.bot-token
+*.token
+.env
+.env.*
+
+# packaging and misc
+*.tgz
+*.log
+.DS_Store

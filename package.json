@@ -1,0 +1,82 @@
+{
+  "name": "discord-vr-status",
+  "version": "1.0.0",
+  "description": "VR headset status for Discord — a headless-session CLI for your own account and a zero-dependency module for any discord.js bot.",
+  "license": "MIT",
+  "author": "Motaz Darawsha (https://github.com/motaz-darawsha)",
+  "type": "commonjs",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    },
+    "./bot": {
+      "types": "./dist/bot/index.d.ts",
+      "import": "./dist/bot/index.mjs",
+      "require": "./dist/bot/index.cjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "discord-vr-status": "./dist/cli.cjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "private": true,
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18.17"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/motaz-darawsha/discord-vr-status.git"
+  },
+  "homepage": "https://github.com/motaz-darawsha/discord-vr-status#readme",
+  "bugs": {
+    "url": "https://github.com/motaz-darawsha/discord-vr-status/issues"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepare": "npm run build"
+  },
+  "peerDependencies": {
+    "discord.js": ">=14",
+    "ws": ">=8"
+  },
+  "peerDependenciesMeta": {
+    "discord.js": {
+      "optional": true
+    },
+    "ws": {
+      "optional": true
+    }
+  },
+  "keywords": [
+    "discord",
+    "discord.js",
+    "presence",
+    "vr",
+    "meta-quest",
+    "status",
+    "headless-session",
+    "badge",
+    "typescript"
+  ],
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "discord.js": "^14.28.1",
+    "tsup": "^8.3.5",
+    "typescript": "^5.8.3",
+    "vitest": "^2.1.8",
+    "ws": "^8.18.0"
+  }
+}
