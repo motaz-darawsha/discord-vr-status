@@ -1,0 +1,862 @@
+#!/usr/bin/env node
+"use strict";
+var __create = Object.create;
+var __defProp = Object.defineProperty;
+var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+var __getOwnPropNames = Object.getOwnPropertyNames;
+var __getProtoOf = Object.getPrototypeOf;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __copyProps = (to, from, except, desc) => {
+  if (from && typeof from === "object" || typeof from === "function") {
+    for (let key of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key) && key !== except)
+        __defProp(to, key, { get: () => from[key], enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable });
+  }
+  return to;
+};
+var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+  // If the importer is in node compatibility mode or this is not an ESM
+  // file that has been converted to a CommonJS file using a Babel-
+  // compatible transform (i.e. "__esModule" has not been set), then set
+  // "default" to the CommonJS "module.exports" for node compatibility.
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  mod
+));
+
+// src/cli.ts
+var import_promises2 = require("fs/promises");
+var import_node_path2 = require("path");
+var import_promises3 = require("readline/promises");
+var import_node_util = require("util");
+
+// src/client.ts
+var import_node_events = require("events");
+var import_node_crypto2 = require("crypto");
+
+// src/constants.ts
+var DISCORD_API = "https://discord.com/api/v10";
+var DISCORD_AUTHORIZE_URL = "https://discord.com/oauth2/authorize";
+var DISCORD_TOKEN_URL = `${DISCORD_API}/oauth2/token`;
+var HEADLESS_SESSIONS_URL = `${DISCORD_API}/users/@me/headless-sessions`;
+var HEADLESS_SESSIONS_DELETE_URL = `${HEADLESS_SESSIONS_URL}/delete`;
+var META_APPLICATION_ID = "1417273808645259344";
+var META_REDIRECT_URL = "https://oculus.com/oauth_account_linking/login_redirect";
+var DEFAULT_SCOPES = ["identify", "activities.read", "activities.write"];
+var DEFAULT_INTERVAL_MS = 6e4;
+var MAX_BACKOFF_MS = 5 * 6e4;
+var REFRESH_SKEW_MS = 5 * 6e4;
+var DEFAULT_ACTIVITY = Object.freeze({
+  name: "~~",
+  type: 6,
+  applicationId: META_APPLICATION_ID,
+  platform: "meta_quest"
+});
+var VR_BOT_IDENTIFY = Object.freeze({
+  os: "android",
+  browser: "Discord VR",
+  device: "Discord VR"
+});
+
+// src/errors.ts
+var VrStatusError = class extends Error {
+  status;
+  code;
+  body;
+  url;
+  constructor(message, options = {}) {
+    super(message, options.cause === void 0 ? void 0 : { cause: options.cause });
+    this.name = "VrStatusError";
+    this.status = options.status;
+    this.code = options.code ?? null;
+    this.body = options.body;
+    this.url = options.url;
+  }
+};
+
+// src/http.ts
+async function parseErrorResponse(response) {
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    try {
+      body = await response.text();
+    } catch {
+      body = null;
+    }
+  }
+  const record = body && typeof body === "object" ? body : null;
+  const message = record && typeof record.error_description === "string" && record.error_description || record && typeof record.message === "string" && record.message || typeof body === "string" && body || `${response.status} ${response.statusText}`;
+  return new VrStatusError(`Discord API error: ${message}`, {
+    status: response.status,
+    code: record ? record.code ?? record.error : null,
+    body,
+    url: response.url
+  });
+}
+async function postForm(fetchImpl, url, fields, headers = {}) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+        ...headers
+      },
+      body: new URLSearchParams(fields).toString()
+    });
+  } catch (err) {
+    throw new VrStatusError(`Could not reach ${url}: ${err.message}`, { url, cause: err });
+  }
+  if (!response.ok) throw await parseErrorResponse(response);
+  return await response.json();
+}
+function tokensFromResponse(json, previous = {}) {
+  const expiresIn = Number(json.expires_in);
+  const expiresAt = Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1e3).toISOString() : null;
+  return {
+    accessToken: json.access_token ?? null,
+    refreshToken: json.refresh_token ?? previous.refreshToken ?? null,
+    expiresAt,
+    scope: json.scope ?? previous.scope ?? null,
+    sessionToken: previous.sessionToken ?? null
+  };
+}
+async function exchangeCode({
+  code,
+  codeVerifier,
+  fetchImpl = globalThis.fetch,
+  clientId = META_APPLICATION_ID,
+  redirectUri = META_REDIRECT_URL
+}) {
+  if (!code) throw new VrStatusError("The redirect URL did not contain a `code` parameter.");
+  if (!codeVerifier) throw new VrStatusError("A PKCE code verifier is required.");
+  const json = await postForm(fetchImpl, DISCORD_TOKEN_URL, {
+    grant_type: "authorization_code",
+    code,
+    redirect_uri: redirectUri,
+    client_id: clientId,
+    code_verifier: codeVerifier
+  });
+  return tokensFromResponse(json);
+}
+async function refreshTokens({
+  refreshToken,
+  fetchImpl = globalThis.fetch,
+  clientId = META_APPLICATION_ID,
+  previous = {}
+}) {
+  if (!refreshToken) throw new VrStatusError("No refresh token available.");
+  const json = await postForm(fetchImpl, DISCORD_TOKEN_URL, {
+    grant_type: "refresh_token",
+    refresh_token: refreshToken,
+    client_id: clientId
+  });
+  return tokensFromResponse(json, { ...previous, refreshToken });
+}
+
+// src/pkce.ts
+var import_node_crypto = require("crypto");
+function createPkce() {
+  const verifier = (0, import_node_crypto.randomBytes)(32).toString("base64url");
+  const challenge = (0, import_node_crypto.createHash)("sha256").update(verifier).digest("base64url");
+  return { verifier, challenge };
+}
+function buildAuthorizeUrl({
+  state,
+  challenge,
+  scopes = DEFAULT_SCOPES,
+  clientId = META_APPLICATION_ID,
+  redirectUri = META_REDIRECT_URL,
+  prompt
+}) {
+  if (!state) throw new VrStatusError("A `state` value is required.");
+  if (!challenge) throw new VrStatusError("A PKCE `challenge` is required.");
+  const url = new URL(DISCORD_AUTHORIZE_URL);
+  url.searchParams.set("client_id", clientId);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("redirect_uri", redirectUri);
+  url.searchParams.set("scope", scopes.join(" "));
+  url.searchParams.set("state", state);
+  url.searchParams.set("code_challenge", challenge);
+  url.searchParams.set("code_challenge_method", "S256");
+  if (prompt) url.searchParams.set("prompt", prompt);
+  return url.toString();
+}
+function parseRedirectUrl(input) {
+  const value = String(input ?? "").trim();
+  if (!value) throw new VrStatusError("Nothing was pasted.");
+  try {
+    const url = new URL(value);
+    return { code: url.searchParams.get("code"), state: url.searchParams.get("state") };
+  } catch {
+    return { code: value, state: null };
+  }
+}
+
+// src/session.ts
+function toApiActivity(activity = {}) {
+  return {
+    application_id: activity.applicationId ?? META_APPLICATION_ID,
+    name: activity.name ?? DEFAULT_ACTIVITY.name,
+    type: activity.type ?? DEFAULT_ACTIVITY.type,
+    platform: activity.platform ?? DEFAULT_ACTIVITY.platform
+  };
+}
+async function requestJson(fetchImpl, url, { method = "POST", accessToken, body }) {
+  let response;
+  try {
+    response = await fetchImpl(url, {
+      method,
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": "discord-vr-status (node)"
+      },
+      body: body === void 0 ? void 0 : JSON.stringify(body)
+    });
+  } catch (err) {
+    throw new VrStatusError(`Could not reach ${url}: ${err.message}`, { url, cause: err });
+  }
+  if (!response.ok) throw await parseErrorResponse(response);
+  if (response.status === 204) return null;
+  const text = await response.text();
+  return text ? JSON.parse(text) : null;
+}
+async function createHeadlessSession(fetchImpl, accessToken, activity, sessionToken) {
+  const payload = { activities: [toApiActivity(activity)] };
+  if (sessionToken) payload.token = sessionToken;
+  const json = await requestJson(fetchImpl, HEADLESS_SESSIONS_URL, {
+    accessToken,
+    body: payload
+  });
+  return json?.token ?? sessionToken ?? null;
+}
+async function deleteHeadlessSession(fetchImpl, accessToken, sessionToken) {
+  await requestJson(fetchImpl, HEADLESS_SESSIONS_DELETE_URL, {
+    accessToken,
+    body: { token: sessionToken }
+  });
+}
+
+// src/store.ts
+var import_promises = require("fs/promises");
+var import_node_os = require("os");
+var import_node_path = require("path");
+
+// src/tokens.ts
+function asString(value) {
+  return typeof value === "string" ? value : null;
+}
+function normalizeTokens(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const source = raw;
+  const accessToken = asString(source.accessToken ?? source.access_token);
+  const refreshToken = asString(source.refreshToken ?? source.refresh_token);
+  if (!accessToken && !refreshToken) return null;
+  const expiresRaw = source.expiresAt ?? source.expires ?? null;
+  let expiresAt = null;
+  if (expiresRaw) {
+    const date = expiresRaw instanceof Date ? expiresRaw : new Date(String(expiresRaw));
+    if (!Number.isNaN(date.getTime())) expiresAt = date.toISOString();
+  }
+  return {
+    accessToken,
+    refreshToken,
+    expiresAt,
+    scope: asString(source.scope),
+    sessionToken: asString(source.sessionToken ?? source.session_token)
+  };
+}
+function serializeTokens(tokens) {
+  const expires = tokens.expiresAt;
+  return {
+    accessToken: tokens.accessToken,
+    refreshToken: tokens.refreshToken,
+    expiresAt: expires,
+    scope: tokens.scope,
+    sessionToken: tokens.sessionToken,
+    access_token: tokens.accessToken,
+    refresh_token: tokens.refreshToken,
+    expires,
+    session_token: tokens.sessionToken
+  };
+}
+function isExpiring(tokens, skewMs = REFRESH_SKEW_MS, now = Date.now()) {
+  if (!tokens?.accessToken) return true;
+  if (!tokens.expiresAt) return false;
+  const expiresAt = new Date(tokens.expiresAt).getTime();
+  if (Number.isNaN(expiresAt)) return true;
+  return expiresAt - skewMs <= now;
+}
+
+// src/store.ts
+function expandHome(filePath) {
+  return (0, import_node_path.resolve)(filePath.replace(/^~(?=$|\/)/, (0, import_node_os.homedir)()));
+}
+var FileTokenStore = class {
+  filePath;
+  constructor(filePath) {
+    if (!filePath) throw new VrStatusError("A file path is required.");
+    this.filePath = expandHome(String(filePath));
+  }
+  async load() {
+    let data;
+    try {
+      data = await (0, import_promises.readFile)(this.filePath, "utf8");
+    } catch (err) {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    }
+    try {
+      return normalizeTokens(JSON.parse(data));
+    } catch (err) {
+      throw new VrStatusError(`Could not parse the token file at ${this.filePath}: ${err.message}`, {
+        cause: err
+      });
+    }
+  }
+  async save(tokens) {
+    await (0, import_promises.mkdir)((0, import_node_path.dirname)(this.filePath), { recursive: true });
+    const tmp = `${this.filePath}.${process.pid}.tmp`;
+    await (0, import_promises.writeFile)(tmp, `${JSON.stringify(serializeTokens(tokens), null, 2)}
+`, { mode: 384 });
+    await (0, import_promises.rename)(tmp, this.filePath);
+    await (0, import_promises.chmod)(this.filePath, 384).catch(() => void 0);
+  }
+  async clear() {
+    await (0, import_promises.rm)(this.filePath, { force: true });
+  }
+};
+
+// src/client.ts
+function defaultAuthFile() {
+  return process.env.DISCORD_VR_AUTH_FILE || process.env.AUTH_FILE_PATH || "auth.json";
+}
+var VrStatus = class extends import_node_events.EventEmitter {
+  options;
+  store;
+  tokens;
+  sessionToken;
+  running;
+  timer = null;
+  busy = false;
+  failures = 0;
+  lastError = null;
+  sessionReady = false;
+  persistedSessionToken;
+  stopping = null;
+  constructor(options = {}) {
+    super();
+    this.options = {
+      authFile: options.authFile ?? defaultAuthFile(),
+      tokenStore: options.tokenStore ?? null,
+      activity: { ...DEFAULT_ACTIVITY, ...options.activity ?? {} },
+      intervalMs: options.intervalMs ?? DEFAULT_INTERVAL_MS,
+      maxBackoffMs: options.maxBackoffMs ?? MAX_BACKOFF_MS,
+      deleteSessionOnStop: options.deleteSessionOnStop ?? true,
+      keepProcessAlive: options.keepProcessAlive ?? false,
+      fetch: options.fetch ?? globalThis.fetch,
+      logger: options.logger ?? null,
+      clientId: options.clientId ?? META_APPLICATION_ID,
+      redirectUri: options.redirectUri ?? META_REDIRECT_URL,
+      scopes: options.scopes ?? DEFAULT_SCOPES
+    };
+    if (typeof this.options.fetch !== "function") {
+      throw new VrStatusError("No global fetch found. Use Node.js 18+ or pass `options.fetch`.");
+    }
+    this.store = this.options.tokenStore ?? new FileTokenStore(this.options.authFile);
+    this.tokens = normalizeTokens(options.tokens);
+    this.sessionToken = this.tokens?.sessionToken ?? null;
+    this.running = false;
+    this.persistedSessionToken = this.sessionToken;
+  }
+  log(level, message) {
+    this.options.logger?.(level, message);
+  }
+  /** Emitting `error` without a listener would throw and kill the process. */
+  emitError(error) {
+    if (this.listenerCount("error") > 0) this.emit("error", error);
+  }
+  on(event, listener) {
+    return super.on(event, listener);
+  }
+  once(event, listener) {
+    return super.once(event, listener);
+  }
+  /**
+   * Step 1 of a login that can be finished later (phone, headless server).
+   * The verifier is sensitive: store it privately and delete it afterwards.
+   */
+  async createLoginUrl() {
+    const { verifier, challenge } = createPkce();
+    const state = (0, import_node_crypto2.randomBytes)(16).toString("base64url");
+    const url = buildAuthorizeUrl({
+      state,
+      challenge,
+      scopes: this.options.scopes,
+      clientId: this.options.clientId,
+      redirectUri: this.options.redirectUri
+    });
+    return { url, state, verifier, createdAt: Date.now() };
+  }
+  /** Step 2: exchange the pasted redirect URL (or bare code) for tokens. */
+  async completeLogin({ redirectUrl, verifier, state }) {
+    const { code, state: returnedState } = parseRedirectUrl(redirectUrl);
+    if (!code) {
+      throw new VrStatusError(
+        "The URL did not contain a `code` parameter. Paste the full URL from your browser."
+      );
+    }
+    if (!verifier) {
+      throw new VrStatusError("The PKCE verifier is missing. Start the login again.");
+    }
+    if (state && returnedState && returnedState !== state) {
+      throw new VrStatusError("OAuth `state` mismatch. Start the login again and use the fresh URL.");
+    }
+    const tokens = await exchangeCode({
+      code,
+      codeVerifier: verifier,
+      fetchImpl: this.options.fetch,
+      clientId: this.options.clientId,
+      redirectUri: this.options.redirectUri
+    });
+    this.tokens = tokens;
+    this.sessionToken = null;
+    this.persistedSessionToken = null;
+    await this.store.save(tokens);
+    this.log("info", "Login successful, tokens saved.");
+    this.emit("login", { expiresAt: tokens.expiresAt });
+    return { expiresAt: tokens.expiresAt };
+  }
+  /** Interactive login in one call (needs a terminal). */
+  async login({
+    onAuthorizeUrl,
+    readRedirectUrl,
+    timeoutMs = 10 * 6e4
+  } = {}) {
+    const request = await this.createLoginUrl();
+    if (onAuthorizeUrl) {
+      await onAuthorizeUrl(request.url);
+    } else {
+      process.stderr.write(
+        `
+Open this URL in your browser:
+${request.url}
+
+After authorizing, copy the full oculus.com URL you were redirected to and paste it below.
+
+`
+      );
+    }
+    const reader = readRedirectUrl ?? defaultReadRedirectUrl;
+    const input = await withTimeout(
+      Promise.resolve(reader()),
+      timeoutMs,
+      "Timed out while waiting for the redirect URL."
+    );
+    return this.completeLogin({ redirectUrl: input, verifier: request.verifier, state: request.state });
+  }
+  /** Starts the keep-alive loop and creates the VR session immediately. */
+  async start({ login = true } = {}) {
+    if (this.running) return this;
+    if (!this.tokens) this.tokens = await this.store.load();
+    if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
+      if (!login) {
+        throw new VrStatusError(
+          "Not authenticated. Run `discord-vr-status login` first, then start the bot."
+        );
+      }
+      await this.login();
+    }
+    this.running = true;
+    this.sessionReady = false;
+    await this.tick();
+    if (this.running) this.schedule();
+    return this;
+  }
+  /** Stops the loop and, by default, deletes the headless session. */
+  async stop({ deleteSession = this.options.deleteSessionOnStop } = {}) {
+    if (this.stopping) return this.stopping;
+    this.stopping = (async () => {
+      this.running = false;
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = null;
+      }
+      const sessionToken = this.sessionToken;
+      if (deleteSession && sessionToken) {
+        const accessToken = await this.validAccessToken().catch(() => null);
+        if (accessToken) {
+          try {
+            await deleteHeadlessSession(this.options.fetch, accessToken, sessionToken);
+            this.log("info", "VR session deleted.");
+          } catch (err) {
+            this.lastError = err;
+            this.log("warn", `Could not delete the VR session: ${err.message}`);
+            this.emitError(err);
+          }
+        }
+      }
+      if (sessionToken) {
+        this.sessionToken = null;
+        if (this.tokens) this.tokens = { ...this.tokens, sessionToken: null };
+        this.persistedSessionToken = null;
+        await this.store.save(this.tokens).catch(() => void 0);
+      }
+      this.sessionReady = false;
+      this.emit("stopped");
+      return this;
+    })();
+    try {
+      return await this.stopping;
+    } finally {
+      this.stopping = null;
+    }
+  }
+  /** Changes the activity; pushed on the next tick. */
+  async setActivity(activity) {
+    this.options.activity = { ...DEFAULT_ACTIVITY, ...activity };
+    if (this.running) await this.tick();
+  }
+  async status() {
+    const tokens = this.tokens ?? await this.store.load();
+    const expiresAt = tokens?.expiresAt ?? null;
+    return {
+      authenticated: Boolean(tokens?.accessToken || tokens?.refreshToken),
+      running: this.running,
+      sessionActive: Boolean(this.sessionToken ?? tokens?.sessionToken),
+      expiresAt,
+      expiresInMs: expiresAt ? new Date(expiresAt).getTime() - Date.now() : null,
+      lastError: this.lastError ? this.lastError.message : null,
+      store: this.store.constructor?.name ?? "TokenStore",
+      authFile: this.store instanceof FileTokenStore ? this.store.filePath : null
+    };
+  }
+  async validAccessToken({ forceRefresh = false } = {}) {
+    if (!this.tokens) this.tokens = await this.store.load();
+    if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
+      throw new VrStatusError("Not authenticated.");
+    }
+    if (forceRefresh || isExpiring(this.tokens)) {
+      this.tokens = await refreshTokens({
+        refreshToken: this.tokens.refreshToken,
+        fetchImpl: this.options.fetch,
+        clientId: this.options.clientId,
+        previous: this.tokens
+      });
+      this.persistedSessionToken = this.sessionToken;
+      await this.store.save(this.tokens);
+      this.log("info", `Access token refreshed (expires ${this.tokens.expiresAt ?? "unknown"}).`);
+      this.emit("refreshed", { expiresAt: this.tokens.expiresAt });
+    }
+    if (!this.tokens.accessToken) {
+      throw new VrStatusError("Not authenticated. Run `login` again.");
+    }
+    return this.tokens.accessToken;
+  }
+  async createSession(accessToken) {
+    try {
+      return await createHeadlessSession(
+        this.options.fetch,
+        accessToken,
+        this.options.activity,
+        this.sessionToken
+      );
+    } catch (err) {
+      const status = err.status;
+      if (this.sessionToken && status && status >= 400 && status < 500) {
+        this.log("warn", `Stored session token was rejected (${status}), creating a new session.`);
+        this.sessionToken = null;
+        return createHeadlessSession(
+          this.options.fetch,
+          accessToken,
+          this.options.activity,
+          void 0
+        );
+      }
+      throw err;
+    }
+  }
+  async tick() {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      let accessToken = await this.validAccessToken();
+      let token;
+      try {
+        token = await this.createSession(accessToken);
+      } catch (err) {
+        if (err.status !== 401 || !this.tokens?.refreshToken) throw err;
+        accessToken = await this.validAccessToken({ forceRefresh: true });
+        token = await this.createSession(accessToken);
+      }
+      const previous = this.sessionToken;
+      this.sessionToken = token ?? previous ?? null;
+      if (this.sessionToken && this.sessionToken !== this.persistedSessionToken) {
+        this.tokens = { ...this.tokens, sessionToken: this.sessionToken };
+        this.persistedSessionToken = this.sessionToken;
+        await this.store.save(this.tokens).catch((err) => {
+          this.log("warn", `Could not save the session token: ${err.message}`);
+        });
+      }
+      this.failures = 0;
+      this.lastError = null;
+      if (!this.sessionReady) {
+        this.sessionReady = true;
+        this.log("info", "VR headless session is live.");
+        this.emit("ready", { sessionToken: this.sessionToken });
+      }
+    } catch (err) {
+      this.failures += 1;
+      this.lastError = err;
+      this.log("error", `Status update failed (attempt ${this.failures}): ${err.message}`);
+      this.emitError(err);
+    } finally {
+      this.busy = false;
+    }
+  }
+  nextDelay() {
+    if (!this.failures) return this.options.intervalMs;
+    const backoff = this.options.intervalMs * 2 ** Math.min(this.failures, 8);
+    return Math.min(backoff, this.options.maxBackoffMs);
+  }
+  schedule(delayMs = this.nextDelay()) {
+    if (!this.running) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.tick().finally(() => this.schedule());
+    }, delayMs);
+    if (!this.options.keepProcessAlive) this.timer.unref();
+  }
+};
+function withTimeout(promise, ms, message) {
+  if (!ms || !Number.isFinite(ms)) return promise;
+  return new Promise((resolve2, reject) => {
+    const timer = setTimeout(() => reject(new VrStatusError(message)), ms);
+    timer.unref?.();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve2(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+async function defaultReadRedirectUrl() {
+  if (!process.stdin.isTTY) {
+    throw new VrStatusError(
+      "No TTY available for the login prompt. Pass `readRedirectUrl` or run `discord-vr-status login` in a terminal."
+    );
+  }
+  const { createInterface: createInterface2 } = await import("readline/promises");
+  const rl = createInterface2({ input: process.stdin, output: process.stdout });
+  try {
+    return await rl.question("Redirect URL: ");
+  } finally {
+    rl.close();
+  }
+}
+
+// src/cli.ts
+var USAGE = `discord-vr-status \u2014 give your Discord account the green VR indicator
+
+Usage:
+  discord-vr-status login   [--auth-file <path>] [--url <redirect-url>]
+  discord-vr-status run     [--auth-file <path>] [--interval <ms>] [--name <text>]
+  discord-vr-status status  [--auth-file <path>]
+  discord-vr-status logout  [--auth-file <path>]
+  discord-vr-status --help
+
+Options:
+  --auth-file <path>   Token cache file (default: $DISCORD_VR_AUTH_FILE or ./auth.json)
+  --url <redirect-url> Finish a login started elsewhere (no terminal prompt needed)
+  --interval <ms>      Keep-alive interval in milliseconds (default: 60000)
+  --name <text>        Activity name used for the VR session (default: "~~")
+`;
+var PENDING_TTL_MS = 10 * 6e4;
+function parse(argv) {
+  return (0, import_node_util.parseArgs)({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      "auth-file": { type: "string" },
+      url: { type: "string" },
+      interval: { type: "string" },
+      name: { type: "string" },
+      help: { type: "boolean", short: "h" }
+    }
+  });
+}
+function makeStatus(values, { keepProcessAlive = false } = {}) {
+  const intervalMs = values.interval ? Number(values.interval) : void 0;
+  if (values.interval && (!Number.isFinite(intervalMs) || intervalMs < 1e4)) {
+    throw new VrStatusError("--interval must be a number of milliseconds (>= 10000).");
+  }
+  return new VrStatus({
+    authFile: values["auth-file"],
+    intervalMs,
+    keepProcessAlive,
+    activity: values.name ? { name: values.name } : void 0,
+    logger: (level, message) => {
+      process.stderr.write(`[${(/* @__PURE__ */ new Date()).toISOString()}] ${level.toUpperCase()} ${message}
+`);
+    }
+  });
+}
+function pendingPath(vr) {
+  if (!(vr.store instanceof FileTokenStore)) {
+    throw new VrStatusError("Login needs the file token store (no custom tokenStore in the CLI).");
+  }
+  return `${vr.store.filePath}.login.json`;
+}
+async function cmdLogin(values) {
+  const vr = makeStatus(values);
+  const file = pendingPath(vr);
+  let request;
+  if (values.url) {
+    try {
+      request = JSON.parse(await (0, import_promises2.readFile)(file, "utf8"));
+    } catch {
+      throw new VrStatusError(
+        "No pending login found. Run `discord-vr-status login` first to get the authorize URL."
+      );
+    }
+    if (Date.now() - (request.createdAt ?? 0) > PENDING_TTL_MS) {
+      await (0, import_promises2.rm)(file, { force: true });
+      throw new VrStatusError("The login link expired (10 minutes). Run the login command again.");
+    }
+  } else {
+    const created = await vr.createLoginUrl();
+    request = created;
+    await (0, import_promises2.mkdir)((0, import_node_path2.dirname)(file), { recursive: true });
+    await (0, import_promises2.writeFile)(file, `${JSON.stringify(created, null, 2)}
+`, { mode: 384 });
+    process.stdout.write(
+      `
+1. Open this URL in your browser (any device works):
+
+${created.url}
+
+2. Log in to Discord and click "Authorize".
+3. You will be redirected to an oculus.com page that shows an error. That is expected.
+4a. On a computer: copy the FULL URL from the address bar and paste it below.
+4b. On a phone / no terminal: copy the URL anywhere, then run the same command as
+    discord-vr-status login --auth-file "${vr.store.filePath}" --url "<paste-url>"
+    within 10 minutes.
+
+`
+    );
+  }
+  let input = values.url;
+  if (!input) {
+    if (!process.stdin.isTTY) {
+      throw new VrStatusError(
+        'No TTY available for the prompt. Finish with `login --url "<redirect-url>"` instead.'
+      );
+    }
+    const rl = (0, import_promises3.createInterface)({ input: process.stdin, output: process.stdout });
+    try {
+      input = await rl.question("Redirect URL (or just the code): ");
+    } finally {
+      rl.close();
+    }
+  }
+  const result = await vr.completeLogin({
+    redirectUrl: input.trim(),
+    verifier: request.verifier,
+    state: request.state
+  });
+  await (0, import_promises2.rm)(file, { force: true });
+  process.stdout.write(
+    `
+Logged in. Tokens saved to ${vr.store instanceof FileTokenStore ? vr.store.filePath : "the token store"}
+Access token expires: ${result.expiresAt ?? "unknown"}
+Start it with: npx github:motaz-darawsha/discord-vr-status run
+`
+  );
+}
+async function cmdRun(values) {
+  const vr = makeStatus(values, { keepProcessAlive: true });
+  const snapshot = await vr.status();
+  if (!snapshot.authenticated) {
+    throw new VrStatusError("Not authenticated. Run `discord-vr-status login` first.");
+  }
+  const shutdown = () => {
+    process.stderr.write("\nStopping, deleting the VR session...\n");
+    void vr.stop().then(() => process.exit(0));
+  };
+  process.once("SIGINT", shutdown);
+  process.once("SIGTERM", shutdown);
+  await vr.start({ login: false });
+  process.stdout.write(
+    "VR session is live. Other users now see the VR indicator on your account. Press Ctrl+C to stop.\n"
+  );
+}
+async function cmdStatus(values) {
+  const vr = makeStatus(values);
+  const snapshot = await vr.status();
+  const expiresIn = snapshot.expiresInMs;
+  const days = expiresIn === null ? null : Math.floor(expiresIn / 864e5);
+  const hours = expiresIn === null ? null : Math.floor(expiresIn % 864e5 / 36e5);
+  const minutes = expiresIn === null ? null : Math.floor(expiresIn % 36e5 / 6e4);
+  process.stdout.write(
+    `auth file:      ${snapshot.authFile ?? "(custom store)"}
+authenticated:  ${snapshot.authenticated ? "yes" : "no"}
+session active: ${snapshot.sessionActive ? "yes" : "no"}
+token expires:  ${snapshot.expiresAt ?? "unknown"}
+expires in:     ${days === null ? "unknown" : `${days}d ${hours}h ${minutes}m`}
+` + (snapshot.lastError ? `last error:    ${snapshot.lastError}
+` : "")
+  );
+}
+async function cmdLogout(values) {
+  const vr = makeStatus(values);
+  const snapshot = await vr.status();
+  if (!snapshot.authenticated && !snapshot.sessionActive) {
+    throw new VrStatusError("Not logged in.");
+  }
+  await vr.stop();
+  await vr.store.clear();
+  process.stdout.write(
+    `Logged out. Removed ${vr.store instanceof FileTokenStore ? vr.store.filePath : "the token store"}.
+`
+  );
+}
+async function main(argv) {
+  const { values, positionals } = parse(argv);
+  if (values.help || positionals.length === 0) {
+    process.stdout.write(USAGE);
+    return;
+  }
+  switch (positionals[0]) {
+    case "login":
+      return cmdLogin(values);
+    case "run":
+      return cmdRun(values);
+    case "status":
+      return cmdStatus(values);
+    case "logout":
+      return cmdLogout(values);
+    default:
+      process.stderr.write(`Unknown command: ${positionals[0]}
+
+${USAGE}`);
+      process.exitCode = 1;
+  }
+}
+main(process.argv.slice(2)).catch((err) => {
+  process.stderr.write(`Error: ${err.message}
+`);
+  if (process.env.DEBUG) process.stderr.write(`${err.stack}
+`);
+  process.exitCode = 1;
+});
+//# sourceMappingURL=cli.cjs.map

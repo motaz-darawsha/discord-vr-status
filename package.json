@@ -1,7 +1,7 @@
 {
   "name": "discord-vr-status",
   "version": "1.0.0",
-  "description": "VR headset status for Discord — a headless-session CLI for your own account and a zero-dependency module for any discord.js bot.",
+  "description": "VR headset status for Discord \u2014 a headless-session CLI for your own account and a zero-dependency module for any discord.js bot.",
   "license": "MIT",
   "author": "Motaz Darawsha (https://github.com/motaz-darawsha)",
   "type": "commonjs",
@@ -45,8 +45,7 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "prepare": "npm run build"
+    "test:watch": "vitest"
   },
   "peerDependencies": {
     "discord.js": ">=14",

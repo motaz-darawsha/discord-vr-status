@@ -189,7 +189,8 @@ dist/              build output (cjs, mjs, d.ts) — generated
 ```
 
 `npm run build` emits `dist/index.*`, `dist/bot/index.*` and `dist/cli.cjs` with source maps
-and declarations.
+and declarations. `dist/` is committed on purpose: installing from GitHub must not require a
+build step. CI fails if the committed output is stale.
 
 ---
 
