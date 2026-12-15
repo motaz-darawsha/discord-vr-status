@@ -676,7 +676,7 @@ Usage:
   discord-vr-status --help
 
 Options:
-  --auth-file <path>   Token cache file (default: $DISCORD_VR_AUTH_FILE or ./auth.json)
+  --auth-file <path>   Token cache file (default: $DISCORD_VR_AUTH_FILE, $AUTH_FILE_PATH or ./auth.json)
   --url <redirect-url> Finish a login started elsewhere (no terminal prompt needed)
   --interval <ms>      Keep-alive interval in milliseconds (default: 60000)
   --name <text>        Activity name used for the VR session (default: "~~")
