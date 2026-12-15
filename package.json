@@ -71,7 +71,7 @@
     "typescript"
   ],
   "devDependencies": {
-    "@types/node": "^22.10.2",
+    "@types/node": "^22.20.8",
     "discord.js": "^14.28.1",
     "tsup": "^8.3.5",
     "typescript": "^5.8.3",
