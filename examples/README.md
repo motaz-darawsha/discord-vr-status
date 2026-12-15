@@ -12,7 +12,7 @@ Small, runnable examples for both paths. Every folder is self-contained: `cd` in
 The examples install the tagged release:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.1.0
+npm install github:motaz-darawsha/discord-vr-status#v1.1.1
 ```
 
 > [!WARNING]

@@ -15,7 +15,8 @@ every token.
 | OAuth access + refresh token | `auth.json` (mode `600`) | `identify`, `activities.read`, `activities.write` |
 | Bot token | your environment or token file | the bot |
 
-They are only ever sent to `discord.com`. There is no telemetry and no remote service.
+They are only ever sent to Discord: `discord.com` for the REST API and `gateway.discord.gg`
+for the companion WebSocket. There is no telemetry and no remote service.
 
 `auth.json` is not a scoped API key: the refresh token can mint new access tokens for the
 account until the authorization is revoked. Treat the file exactly like a password.
@@ -30,7 +31,7 @@ account until the authorization is revoked. Treat the file exactly like a passwo
 - One process per token file: two instances on one `auth.json` create competing sessions and
   overwrite each other's token. `<authFile>.lock` prevents it; do not set `lock: false` on a
   shared host.
-- Network stalls: every Discord request is bounded by `requestTimeoutMs` (15 s) and is
+- Network stalls: every Discord HTTP request is bounded by `requestTimeoutMs` (15 s) and is
   abandoned, so a blackholed connection cannot silently freeze the keep-alive loop.
 - Bot tokens: a bot token is full control of the bot (messages, guild actions). Keep it in
   the environment or a file you control, never in `auth.json`.

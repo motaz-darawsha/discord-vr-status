@@ -36,17 +36,17 @@ Written in TypeScript, shipped as CommonJS and ESM with type definitions.
 Install the tagged release from GitHub. The package is not published to npm:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.1.0
+npm install github:motaz-darawsha/discord-vr-status#v1.1.1
 ```
 
 Or run the CLI without installing anything:
 
 ```bash
-npx github:motaz-darawsha/discord-vr-status#v1.1.0 login
+npx github:motaz-darawsha/discord-vr-status#v1.1.1 login
 ```
 
 The commands below assume the package is installed, so `npx discord-vr-status` uses the local
-binary. Pin the tag (`#v1.1.0`) instead of `main`: a branch moves, a tag does not.
+binary. Pin the tag (`#v1.1.1`) instead of `main`: a branch moves, a tag does not.
 
 Requires **Node.js 22.4+**. Node 18 and 20 are end-of-life. The companion uses the global
 `WebSocket`, which is stable from Node 22.4, so it needs no extra package. The optional `ws`
@@ -116,7 +116,7 @@ process.once('SIGINT', async () => {
 | `activity` | `{ name: "~~", type: 6, platform: "meta_quest" }` | What the session advertises |
 | `intervalMs` | `60000` | Keep-alive interval; values below `10000` are raised to it |
 | `maxBackoffMs` | `300000` | Backoff cap after repeated failures |
-| `requestTimeoutMs` | `15000` | Abandon a request that hangs; `0` disables it |
+| `requestTimeoutMs` | `15000` | Abandon an HTTP request that hangs; `0` disables it |
 | `deleteSessionOnStop` | `true` | Delete the session on `stop()` |
 | `keepProcessAlive` | `false` | Keep the event loop alive for the timer |
 | `lock` | `true` | Refuse to run when another process uses the same token file |
@@ -279,9 +279,8 @@ session without a front-facing app.
   `client_status: { vr: "online" }`. Discord merges the sessions of one bot, so the union
   exposes `vr` while the companion is connected.
 
-The source comments next to each mechanism document what was tried and rejected: ten
-identify-property combinations, activity `platform`, custom status, and `client_status` on the
-main session.
+Discord does not document any of this. The non-obvious parts are commented in the source, next
+to the code that depends on them.
 
 ---
 
@@ -333,7 +332,7 @@ The test suite mocks `fetch` and the WebSocket, so it never touches Discord.
 
 - Tokens stay on your machine; there is no server, proxy or telemetry.
 - `auth.json` is created with mode `600` and is git-ignored.
-- Every request is bounded by `requestTimeoutMs`; a stalled socket cannot freeze the loop.
+- Every Discord HTTP request is bounded by `requestTimeoutMs`; a stalled socket cannot freeze the loop.
 - Revoke from Discord → Settings → Authorized Apps at any time.
 
 > [!WARNING]

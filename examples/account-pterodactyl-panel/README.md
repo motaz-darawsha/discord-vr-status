@@ -31,7 +31,7 @@ package.json
 If the image has no `git`, replace the dependency in `package.json` with the tarball:
 
 ```json
-"discord-vr-status": "https://github.com/motaz-darawsha/discord-vr-status/archive/refs/tags/v1.1.0.tar.gz"
+"discord-vr-status": "https://github.com/motaz-darawsha/discord-vr-status/archive/refs/tags/v1.1.1.tar.gz"
 ```
 
 ## 3. Start the server and log in from the console
