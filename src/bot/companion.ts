@@ -22,10 +22,16 @@ export interface CompanionActivity {
   state?: string;
 }
 
+export type CompanionStatus = 'online' | 'idle' | 'dnd' | 'invisible';
+
 export interface CompanionOptions {
   token: string;
   refreshMs?: number;
   activity?: CompanionActivity | null;
+  /** Presence status the companion session reports. Default `online`. */
+  status?: CompanionStatus;
+  /** How long to wait for the gateway `READY` event. Default 20000 ms. */
+  startTimeoutMs?: number;
   WebSocket?: WebSocketCtor;
   intents?: number;
   properties?: Record<string, string>;
@@ -106,6 +112,8 @@ export class VrGatewaySession {
   private intents: number;
   private readonly properties: Record<string, string>;
   private readonly activity: CompanionActivity | null;
+  private readonly status: CompanionStatus;
+  private readonly startTimeoutMs: number;
   private readonly refreshMs: number;
   private readonly logger: Logger | Console | false;
 
@@ -125,6 +133,8 @@ export class VrGatewaySession {
     this.intents = options.intents ?? VR_COMPANION_INTENTS;
     this.properties = options.properties ?? { ...VR_BOT_IDENTIFY };
     this.activity = options.activity ?? null;
+    this.status = options.status ?? 'online';
+    this.startTimeoutMs = options.startTimeoutMs ?? 20_000;
     this.refreshMs = options.refreshMs ?? 20_000;
     this.logger = options.logger ?? console;
   }
@@ -142,11 +152,16 @@ export class VrGatewaySession {
     await new Promise<void>((resolve) => {
       if (this.ready) return resolve();
       this.readyWaiters.push(resolve);
-      const timer = setTimeout(resolve, 20_000);
+      const timer = setTimeout(resolve, this.startTimeoutMs);
       timer.unref?.();
     });
 
-    if (!this.ready) throw new VrStatusError('The companion session did not become ready in time.');
+    if (!this.ready) {
+      // Closing first matters: otherwise the socket reconnects in the background
+      // forever and the whole process never exits.
+      await this.stop();
+      throw new VrStatusError('The companion session did not become ready in time.');
+    }
     return this;
   }
 
@@ -223,6 +238,13 @@ export class VrGatewaySession {
 
     if (this.stopped) return;
 
+    // Bad token: the gateway will reject every retry, so stop instead of looping.
+    if (code === 4004) {
+      this.stopped = true;
+      this.log('error', 'companion authentication failed (4004); check the bot token');
+      return;
+    }
+
     if (code === 4014 && this.intents !== 1) {
       this.intents = 1;
       this.log('warn', 'presence intent is disabled; retrying with Guilds only');
@@ -250,7 +272,13 @@ export class VrGatewaySession {
 
     const payload: PresencePayload = {
       op: 3,
-      d: { status: 'online', since: 0, afk: false, activities, client_status: { vr: 'online' } },
+      d: {
+        status: this.status,
+        since: 0,
+        afk: false,
+        activities,
+        client_status: { vr: 'online' },
+      },
     };
 
     this.send(payload);

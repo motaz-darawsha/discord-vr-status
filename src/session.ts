@@ -7,7 +7,7 @@ import {
   type ResolvedActivity,
 } from './constants.js';
 import { VrStatusError } from './errors.js';
-import { parseErrorResponse, type FetchLike } from './http.js';
+import { parseErrorResponse, networkError, raceTimeout, requestTimeoutError, timeoutSignal, type FetchLike } from './http.js';
 
 interface SessionResponse {
   token?: string;
@@ -17,6 +17,7 @@ interface RequestOptions {
   method?: string;
   accessToken: string;
   body?: unknown;
+  timeoutMs?: number;
 }
 
 export function toApiActivity(activity: Activity = {}): {
@@ -36,22 +37,28 @@ export function toApiActivity(activity: Activity = {}): {
 async function requestJson(
   fetchImpl: FetchLike,
   url: string,
-  { method = 'POST', accessToken, body }: RequestOptions,
+  { method = 'POST', accessToken, body, timeoutMs = 0 }: RequestOptions,
 ): Promise<unknown> {
   let response: Response;
   try {
-    response = await fetchImpl(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        'User-Agent': 'discord-vr-status (node)',
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    response = await raceTimeout(
+      fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'discord-vr-status (node)',
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: timeoutSignal(timeoutMs),
+      }),
+      timeoutMs,
+      () => requestTimeoutError(url, timeoutMs),
+    );
   } catch (err) {
-    throw new VrStatusError(`Could not reach ${url}: ${(err as Error).message}`, { url, cause: err });
+    if ((err as VrStatusError)?.code === 'TIMEOUT') throw err;
+    throw networkError(url, err, timeoutMs);
   }
 
   if (!response.ok) throw await parseErrorResponse(response);
@@ -65,6 +72,7 @@ export async function createHeadlessSession(
   accessToken: string,
   activity: ResolvedActivity,
   sessionToken?: string | null,
+  timeoutMs = 0,
 ): Promise<string | null> {
   const payload: Record<string, unknown> = { activities: [toApiActivity(activity)] };
   if (sessionToken) payload.token = sessionToken;
@@ -72,6 +80,7 @@ export async function createHeadlessSession(
   const json = (await requestJson(fetchImpl, HEADLESS_SESSIONS_URL, {
     accessToken,
     body: payload,
+    timeoutMs,
   })) as SessionResponse | null;
 
   return json?.token ?? sessionToken ?? null;
@@ -81,9 +90,11 @@ export async function deleteHeadlessSession(
   fetchImpl: FetchLike,
   accessToken: string,
   sessionToken: string,
+  timeoutMs = 0,
 ): Promise<void> {
   await requestJson(fetchImpl, HEADLESS_SESSIONS_DELETE_URL, {
     accessToken,
     body: { token: sessionToken },
+    timeoutMs,
   });
 }

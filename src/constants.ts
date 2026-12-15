@@ -15,8 +15,12 @@ export const META_REDIRECT_URL = 'https://oculus.com/oauth_account_linking/login
 export const DEFAULT_SCOPES = ['identify', 'activities.read', 'activities.write'] as const;
 
 export const DEFAULT_INTERVAL_MS = 60_000;
+/** Hard floor: a shorter tick hammers Discord and gets the account rate limited. */
+export const MIN_INTERVAL_MS = 10_000;
 export const MAX_BACKOFF_MS = 5 * 60_000;
 export const REFRESH_SKEW_MS = 5 * 60_000;
+/** Every Discord request is abandoned after this long, so a stalled socket cannot wedge the loop. */
+export const DEFAULT_TIMEOUT_MS = 15_000;
 
 export interface Activity {
   name?: string;

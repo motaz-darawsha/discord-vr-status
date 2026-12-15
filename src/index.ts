@@ -1,8 +1,12 @@
 export {
   DEFAULT_ACTIVITY,
+  DEFAULT_INTERVAL_MS,
   DEFAULT_SCOPES,
+  DEFAULT_TIMEOUT_MS,
+  MAX_BACKOFF_MS,
   META_APPLICATION_ID,
   META_REDIRECT_URL,
+  MIN_INTERVAL_MS,
   type Activity,
   type ResolvedActivity,
 } from './constants.js';
@@ -28,5 +32,5 @@ export {
 export { FileTokenStore, MemoryTokenStore, type TokenStore } from './store.js';
 export { normalizeTokens, serializeTokens, isExpiring, type VrTokens } from './tokens.js';
 export { buildAuthorizeUrl, createPkce, parseRedirectUrl, type PkcePair, type RedirectResult } from './pkce.js';
-export { exchangeCode, refreshTokens, type FetchLike } from './http.js';
+export { exchangeCode, isRevokedGrant, refreshTokens, type FetchLike } from './http.js';
 export { toApiActivity, createHeadlessSession, deleteHeadlessSession } from './session.js';

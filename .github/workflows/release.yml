@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -19,6 +20,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+          registry-url: https://registry.npmjs.org
 
       - name: Install
         run: npm ci --no-audit --no-fund
@@ -31,6 +33,20 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check for an npm token
+        id: npm
+        run: echo "configured=${{ secrets.NPM_TOKEN != '' }}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npm
+        if: steps.npm.outputs.configured == 'true'
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+      - name: Skip npm publish
+        if: steps.npm.outputs.configured != 'true'
+        run: echo "::notice::No NPM_TOKEN secret; skipping npm publish."
 
       - name: GitHub release
         run: |

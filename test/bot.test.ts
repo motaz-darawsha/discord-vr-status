@@ -134,6 +134,36 @@ describe('startVrCompanion', () => {
   it('requires a token', async () => {
     await expect(startVrCompanion({ token: '', WebSocket: FakeWebSocket })).rejects.toThrow(/token/);
   });
+
+  it('closes the socket when the handshake times out', async () => {
+    class SilentSocket {
+      static instances: SilentSocket[] = [];
+      closed = false;
+      handlers: Record<string, (event?: any) => void> = {};
+
+      constructor(public url: string) {
+        SilentSocket.instances.push(this);
+      }
+
+      addEventListener(type: string, handler: (event?: any) => void): void {
+        this.handlers[type] = handler;
+      }
+
+      send(): void {}
+
+      close(): void {
+        this.closed = true;
+        this.handlers.close?.({ code: 1000 });
+      }
+    }
+
+    await expect(
+      startVrCompanion({ token: 'x', WebSocket: SilentSocket, startTimeoutMs: 30, logger: false }),
+    ).rejects.toThrow(/did not become ready/);
+
+    expect(SilentSocket.instances).toHaveLength(1);
+    expect(SilentSocket.instances[0]!.closed).toBe(true);
+  });
 });
 
 describe('attachVrBot', () => {
@@ -149,5 +179,20 @@ describe('attachVrBot', () => {
     const client = fakeClient();
     client.token = '';
     await expect(attachVrBot(client)).rejects.toThrow(/token/);
+  });
+
+  it('stops the companion when the client session is invalidated', async () => {
+    const client = fakeClient();
+    const handle = await attachVrBot(client, {
+      WebSocket: FakeWebSocket,
+      refreshMs: 60_000,
+      logger: false,
+    });
+
+    expect(handle.companion?.ready).toBe(true);
+    client.emit('invalidated');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(handle.companion?.ready).toBe(false);
   });
 });

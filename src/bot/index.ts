@@ -1,5 +1,11 @@
 import type { Logger } from '../client.js';
-import { startVrCompanion, type CompanionActivity, type VrGatewaySession, type WebSocketCtor } from './companion.js';
+import {
+  startVrCompanion,
+  type CompanionActivity,
+  type CompanionStatus,
+  type VrGatewaySession,
+  type WebSocketCtor,
+} from './companion.js';
 import { keepVrPresence, sendVrPresence, type BotClientLike, type PresencePayload } from './presence.js';
 import { VR_BOT_IDENTIFY, withVrBotIdentity, type ClientOptionsLike } from './identity.js';
 
@@ -18,6 +24,8 @@ export interface AttachVrBotOptions {
   refreshMs?: number;
   /** Optional activity; `null` keeps the presence text-free. */
   activity?: CompanionActivity | null;
+  /** Presence status the companion reports. Default `online`. */
+  status?: CompanionStatus;
   WebSocket?: WebSocketCtor;
   logger?: Logger | Console | false;
 }
@@ -45,6 +53,7 @@ export async function attachVrBot(
     intervalMs = 20_000,
     refreshMs = intervalMs,
     activity = null,
+    status,
     WebSocket,
     logger = console,
   } = options;
@@ -64,14 +73,19 @@ export async function attachVrBot(
     throw new Error('attachVrBot needs a token: pass `token` or start a logged-in discord.js client.');
   }
 
-  const companion = await startVrCompanion({ token, refreshMs, activity, WebSocket, logger });
+  const companion = await startVrCompanion({ token, refreshMs, activity, status, WebSocket, logger });
   stops.push(companion.stop);
+
+  const stop = (): void => {
+    client.off?.('invalidated', stop);
+    for (const entry of stops) void entry();
+  };
+  // A re-login invalidates the old session; without this the companion stays connected.
+  client.on?.('invalidated', stop);
 
   return {
     companion: companion.client,
-    stop() {
-      for (const stop of stops) void stop();
-    },
+    stop,
   };
 }
 
@@ -83,6 +97,7 @@ export {
   startVrCompanion,
   type CompanionActivity,
   type CompanionOptions,
+  type CompanionStatus,
   type StartCompanionOptions,
   type VrCompanion,
   type WebSocketCtor,

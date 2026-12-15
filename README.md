@@ -34,16 +34,20 @@ Written in **TypeScript**, shipped as **CommonJS and ESM** with type definitions
 
 ## Install
 
-Installed straight from GitHub — this project is not published to npm:
+```bash
+npm install discord-vr-status
+```
+
+If npm does not have the release yet, the tagged GitHub version works the same:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status
+npm install github:motaz-darawsha/discord-vr-status#v1.0.1
 ```
 
 Or run the CLI without installing anything:
 
 ```bash
-npx github:motaz-darawsha/discord-vr-status login
+npx discord-vr-status login
 ```
 
 Requirements: **Node.js 18.17+**. The bot companion uses the built-in `WebSocket` on
@@ -54,8 +58,8 @@ Node 22+; on older runtimes install the optional peer `ws`.
 ## Account
 
 ```bash
-npx github:motaz-darawsha/discord-vr-status login
-npx github:motaz-darawsha/discord-vr-status run
+npx discord-vr-status login
+npx discord-vr-status run
 ```
 
 `login` prints an authorize URL. Approve it in any browser, copy the `oculus.com` redirect
@@ -65,10 +69,10 @@ From a phone or a headless server, split the flow in two:
 
 ```bash
 # 1. print the URL and keep the pending login for 10 minutes
-npx github:motaz-darawsha/discord-vr-status login
+npx discord-vr-status login
 
 # 2. paste the oculus.com URL you were redirected to
-npx github:motaz-darawsha/discord-vr-status login --url "https://oculus.com/oauth_account_linking/..."
+npx discord-vr-status login --url "https://oculus.com/oauth_account_linking/..."
 ```
 
 From code:
@@ -104,10 +108,12 @@ process.once('SIGINT', async () => {
 | `tokenStore` | `FileTokenStore(authFile)` | Custom store implementation |
 | `tokens` | `null` | Skip the file and pass tokens directly |
 | `activity` | `{ name: "~~", type: 6, platform: "meta_quest" }` | What the session advertises |
-| `intervalMs` | `60000` | Keep-alive interval |
+| `intervalMs` | `60000` | Keep-alive interval; values below `10000` are raised to it |
 | `maxBackoffMs` | `300000` | Backoff cap after repeated failures |
+| `requestTimeoutMs` | `15000` | Abandon a request that hangs; `0` disables it |
 | `deleteSessionOnStop` | `true` | Delete the session on `stop()` |
 | `keepProcessAlive` | `false` | Keep the event loop alive for the timer |
+| `lock` | `true` | Refuse to run when another process uses the same token file |
 | `fetch` | global `fetch` | Custom fetch |
 | `logger` | `null` | `(level, message) => void` |
 | `clientId`, `redirectUri`, `scopes` | Meta application defaults | Point at your own OAuth app |
@@ -118,6 +124,11 @@ To finish a login somewhere else — a phone, a panel console — call `createLo
 `completeLogin({ redirectUrl, verifier, state })`; that is what the two-step CLI above does.
 
 Events: `ready`, `login`, `refreshed`, `stopped`, `error`.
+
+When Discord revokes the authorization, the loop stops on the first `invalid_grant` instead of
+retrying forever, and the error asks for a new `login`. A network failure keeps retrying with
+backoff. Two processes on the same token file would fight over the session — the second one exits
+with `LOCKED` instead. Pass `lock: false` only when you know a single process runs.
 
 Inside a discord.js bot:
 
@@ -148,7 +159,8 @@ instead of blocking on a prompt it cannot show.
 | `--name <text>` | `"~~"` | Activity name attached to the session |
 
 `status` prints the auth file, authentication state, session state and token expiry.
-`logout` deletes the session and the token file.
+`logout` deletes the session on Discord and then the token file; deleting the file without
+`logout` leaves the badge on your profile until Discord expires the session.
 
 ---
 
@@ -163,7 +175,8 @@ const client = new Client(
 );
 
 client.once(Events.ClientReady, () => {
-  void attachVrBot(client); // one silent companion session, no activity text
+  // attachVrBot is async: without the catch a missing token crashes the process.
+  void attachVrBot(client).catch((error) => console.error('[vr]', error.message));
 });
 
 client.login(process.env.DISCORD_BOT_TOKEN);
@@ -184,8 +197,11 @@ commands, no events.
 
 Options for `attachVrBot`: `companion` (default `true`), `token` (default
 `client.token`), `refreshMs` (default `20000`), `intervalMs` (default `20000`, used instead of
-`refreshMs` when `companion` is off), `activity` (default `null`, text-free), `WebSocket`,
-`logger`.
+`refreshMs` when `companion` is off), `activity` (default `null`, text-free), `status`
+(default `"online"`, the presence status the companion reports), `WebSocket`, `logger`.
+
+The companion also stops itself when discord.js emits `invalidated`, so a re-login does not leave
+it connected to the old session.
 
 With `companion: false` no second session is opened: the library only re-sends `op 3` on the
 existing discord.js connection. That costs no extra token use, but Discord recomputes the client
@@ -207,6 +223,10 @@ restart. Three things follow:
   host reports a crash loop.
 - **Keep `auth.json` in the persistent working directory.** The tokens survive a restart. The
   session token inside may be stale; the client detects the rejection and opens a new session.
+- **Do not start two copies.** A panel that restarts before the old process dies would give you
+  two sessions on one account, each overwriting the other's token. The default `lock` writes
+  `<authFile>.lock` and the second process exits with `LOCKED`. A lock left by a dead pid on the
+  same host is taken over automatically; a different hostname is treated as stale.
 - **`login` needs a TTY.** It refuses to prompt without one, so use the two-step flow:
 
 ```bash
@@ -253,6 +273,7 @@ src/
   pkce.ts          PKCE, authorize URL, redirect parsing
   http.ts          OAuth2 token exchange and refresh
   session.ts       headless-session API
+  lock.ts          one-process-per-token-file lock
   client.ts        VrStatus (lifecycle, keep-alive, events)
   attach.ts        discord.js adapter for the account path
   cli.ts           discord-vr-status
@@ -288,7 +309,19 @@ The test suite mocks `fetch` and the WebSocket, so it never touches Discord.
 
 - Tokens stay on your machine; there is no server, proxy or telemetry.
 - `auth.json` is created with mode `600` and is git-ignored.
+- Every request is bounded by `requestTimeoutMs`; a stalled socket cannot freeze the loop.
 - Revoke from Discord → Settings → Authorized Apps at any time.
+
+> [!WARNING]
+> `auth.json` holds an access token **and a refresh token for your whole Discord account**. It is
+> not a scoped API key, and there is no separate password. Anyone who can read the file — root in
+> a shared container, a panel operator, a backup — can act as you until you revoke the app. Only
+> run this on a machine you control, and never paste a real login into a public console you do not
+> trust.
+
+The default OAuth application is the one this project ships with, so every user authorizes the
+same app. If you run this for a community, create your own Discord application and pass `clientId`
+(plus `redirectUri`) — then a problem with one app does not affect everyone else.
 
 This project performs the same OAuth2 flow the official Meta integration performs. It does
 not automate a user token (self-botting), modify clients, or run infrastructure for you.

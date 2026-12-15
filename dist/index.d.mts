@@ -1,5 +1,5 @@
-import { V as VrStatusOptions, L as Logger, a as VrStatus, F as FetchLike, R as ResolvedActivity, A as Activity } from './client-DIx8AoT5.mjs';
-export { C as CompleteLoginOptions, D as DEFAULT_ACTIVITY, b as DEFAULT_SCOPES, c as FileTokenStore, d as LogLevel, e as LoginInfo, f as LoginOptions, g as LoginRequest, M as META_APPLICATION_ID, h as META_REDIRECT_URL, i as MemoryTokenStore, j as ReadyInfo, T as TokenStore, k as VrStatusError, l as VrStatusErrorOptions, m as VrStatusSnapshot, n as VrTokens, o as exchangeCode, p as isExpiring, q as normalizeTokens, r as refreshTokens, s as serializeTokens, w as withTimeout } from './client-DIx8AoT5.mjs';
+import { V as VrStatusOptions, L as Logger, a as VrStatus, F as FetchLike, R as ResolvedActivity, A as Activity } from './client-DfU6qqw9.mjs';
+export { C as CompleteLoginOptions, D as DEFAULT_ACTIVITY, b as DEFAULT_INTERVAL_MS, c as DEFAULT_SCOPES, d as DEFAULT_TIMEOUT_MS, e as FileTokenStore, f as LogLevel, g as LoginInfo, h as LoginOptions, i as LoginRequest, M as MAX_BACKOFF_MS, j as META_APPLICATION_ID, k as META_REDIRECT_URL, l as MIN_INTERVAL_MS, m as MemoryTokenStore, n as ReadyInfo, T as TokenStore, o as VrStatusError, p as VrStatusErrorOptions, q as VrStatusSnapshot, r as VrTokens, s as exchangeCode, t as isExpiring, u as isRevokedGrant, v as normalizeTokens, w as refreshTokens, x as serializeTokens, y as withTimeout } from './client-DfU6qqw9.mjs';
 import 'node:events';
 
 interface DiscordClientLike {
@@ -50,7 +50,7 @@ declare function toApiActivity(activity?: Activity): {
     type: number;
     platform: string;
 };
-declare function createHeadlessSession(fetchImpl: FetchLike, accessToken: string, activity: ResolvedActivity, sessionToken?: string | null): Promise<string | null>;
-declare function deleteHeadlessSession(fetchImpl: FetchLike, accessToken: string, sessionToken: string): Promise<void>;
+declare function createHeadlessSession(fetchImpl: FetchLike, accessToken: string, activity: ResolvedActivity, sessionToken?: string | null, timeoutMs?: number): Promise<string | null>;
+declare function deleteHeadlessSession(fetchImpl: FetchLike, accessToken: string, sessionToken: string, timeoutMs?: number): Promise<void>;
 
 export { Activity, type AttachOptions, type DiscordClientLike, FetchLike, Logger, type PkcePair, type RedirectResult, ResolvedActivity, VrStatus, VrStatusOptions, attachVrStatus, buildAuthorizeUrl, createHeadlessSession, createPkce, deleteHeadlessSession, parseRedirectUrl, toApiActivity };

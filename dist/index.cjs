@@ -31,10 +31,14 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var src_exports = {};
 __export(src_exports, {
   DEFAULT_ACTIVITY: () => DEFAULT_ACTIVITY,
+  DEFAULT_INTERVAL_MS: () => DEFAULT_INTERVAL_MS,
   DEFAULT_SCOPES: () => DEFAULT_SCOPES,
+  DEFAULT_TIMEOUT_MS: () => DEFAULT_TIMEOUT_MS,
   FileTokenStore: () => FileTokenStore,
+  MAX_BACKOFF_MS: () => MAX_BACKOFF_MS,
   META_APPLICATION_ID: () => META_APPLICATION_ID,
   META_REDIRECT_URL: () => META_REDIRECT_URL,
+  MIN_INTERVAL_MS: () => MIN_INTERVAL_MS,
   MemoryTokenStore: () => MemoryTokenStore,
   VrStatus: () => VrStatus,
   VrStatusError: () => VrStatusError,
@@ -45,6 +49,7 @@ __export(src_exports, {
   deleteHeadlessSession: () => deleteHeadlessSession,
   exchangeCode: () => exchangeCode,
   isExpiring: () => isExpiring,
+  isRevokedGrant: () => isRevokedGrant,
   normalizeTokens: () => normalizeTokens,
   parseRedirectUrl: () => parseRedirectUrl,
   refreshTokens: () => refreshTokens,
@@ -64,8 +69,10 @@ var META_APPLICATION_ID = "1417273808645259344";
 var META_REDIRECT_URL = "https://oculus.com/oauth_account_linking/login_redirect";
 var DEFAULT_SCOPES = ["identify", "activities.read", "activities.write"];
 var DEFAULT_INTERVAL_MS = 6e4;
+var MIN_INTERVAL_MS = 1e4;
 var MAX_BACKOFF_MS = 5 * 6e4;
 var REFRESH_SKEW_MS = 5 * 6e4;
+var DEFAULT_TIMEOUT_MS = 15e3;
 var DEFAULT_ACTIVITY = Object.freeze({
   name: "~~",
   type: 6,
@@ -100,18 +107,21 @@ var import_node_crypto2 = require("crypto");
 
 // src/http.ts
 async function parseErrorResponse(response) {
-  let body = null;
+  let text = "";
   try {
-    body = await response.json();
+    text = await response.text();
   } catch {
+    text = "";
+  }
+  let body = text || null;
+  if (text) {
     try {
-      body = await response.text();
+      body = JSON.parse(text);
     } catch {
-      body = null;
     }
   }
   const record = body && typeof body === "object" ? body : null;
-  const message = record && typeof record.error_description === "string" && record.error_description || record && typeof record.message === "string" && record.message || typeof body === "string" && body || `${response.status} ${response.statusText}`;
+  const message = record && typeof record.error_description === "string" && record.error_description || record && typeof record.message === "string" && record.message || typeof body === "string" && body.slice(0, 500) || `${response.status} ${response.statusText}`;
   return new VrStatusError(`Discord API error: ${message}`, {
     status: response.status,
     code: record ? record.code ?? record.error : null,
@@ -119,20 +129,64 @@ async function parseErrorResponse(response) {
     url: response.url
   });
 }
-async function postForm(fetchImpl, url, fields, headers = {}) {
+function timeoutSignal(ms) {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return void 0;
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return AbortSignal.timeout(ms);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return controller.signal;
+}
+function isTimeout(err) {
+  const name = err?.name;
+  return name === "TimeoutError" || name === "AbortError";
+}
+function raceTimeout(promise, ms, onTimeout) {
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return promise;
+  return new Promise((resolve2, reject) => {
+    const timer = setTimeout(() => reject(onTimeout()), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve2(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+function requestTimeoutError(url, ms) {
+  return new VrStatusError(`Request to ${url} timed out after ${ms}ms.`, { url, code: "TIMEOUT" });
+}
+function networkError(url, err, timeoutMs) {
+  return new VrStatusError(
+    isTimeout(err) ? `Request to ${url} timed out after ${timeoutMs}ms.` : `Could not reach ${url}: ${err.message}`,
+    { url, cause: err }
+  );
+}
+async function postForm(fetchImpl, url, fields, headers = {}, timeoutMs = 0) {
   let response;
   try {
-    response = await fetchImpl(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-        ...headers
-      },
-      body: new URLSearchParams(fields).toString()
-    });
+    response = await raceTimeout(
+      fetchImpl(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+          ...headers
+        },
+        body: new URLSearchParams(fields).toString(),
+        signal: timeoutSignal(timeoutMs)
+      }),
+      timeoutMs,
+      () => requestTimeoutError(url, timeoutMs)
+    );
   } catch (err) {
-    throw new VrStatusError(`Could not reach ${url}: ${err.message}`, { url, cause: err });
+    if (err?.code === "TIMEOUT") throw err;
+    throw networkError(url, err, timeoutMs);
   }
   if (!response.ok) throw await parseErrorResponse(response);
   return await response.json();
@@ -153,7 +207,8 @@ async function exchangeCode({
   codeVerifier,
   fetchImpl = globalThis.fetch,
   clientId = META_APPLICATION_ID,
-  redirectUri = META_REDIRECT_URL
+  redirectUri = META_REDIRECT_URL,
+  timeoutMs = 0
 }) {
   if (!code) throw new VrStatusError("The redirect URL did not contain a `code` parameter.");
   if (!codeVerifier) throw new VrStatusError("A PKCE code verifier is required.");
@@ -163,23 +218,106 @@ async function exchangeCode({
     redirect_uri: redirectUri,
     client_id: clientId,
     code_verifier: codeVerifier
-  });
+  }, {}, timeoutMs);
   return tokensFromResponse(json);
+}
+function isRevokedGrant(err) {
+  const error = err;
+  if (!error) return false;
+  return error.code === "invalid_grant" || error.code === "invalid_token" || error.status === 401 && error.code === null;
 }
 async function refreshTokens({
   refreshToken,
   fetchImpl = globalThis.fetch,
   clientId = META_APPLICATION_ID,
-  previous = {}
+  previous = {},
+  timeoutMs = 0
 }) {
-  if (!refreshToken) throw new VrStatusError("No refresh token available.");
+  if (!refreshToken) throw new VrStatusError("No refresh token available.", { code: "invalid_grant" });
   const json = await postForm(fetchImpl, DISCORD_TOKEN_URL, {
     grant_type: "refresh_token",
     refresh_token: refreshToken,
     client_id: clientId
-  });
+  }, {}, timeoutMs);
   return tokensFromResponse(json, { ...previous, refreshToken });
 }
+
+// src/lock.ts
+var import_promises = require("fs/promises");
+var import_node_os = require("os");
+var import_node_path = require("path");
+var InstanceLock = class _InstanceLock {
+  filePath;
+  /** Lock files this process currently holds. A same-pid file outside it is stale. */
+  static held = /* @__PURE__ */ new Set();
+  held = false;
+  constructor(filePath) {
+    this.filePath = filePath;
+  }
+  static id() {
+    return `${(0, import_node_os.hostname)()}:${process.pid}`;
+  }
+  record() {
+    const record = { pid: process.pid, host: (0, import_node_os.hostname)(), startedAt: Date.now() };
+    return `${JSON.stringify(record)}
+`;
+  }
+  async readRecord() {
+    try {
+      const parsed = JSON.parse(await (0, import_promises.readFile)(this.filePath, "utf8"));
+      return typeof parsed?.pid === "number" ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+  /** A holder counts as live only when it is this host and its pid still exists. */
+  async holderIsAlive() {
+    const holder = await this.readRecord();
+    if (!holder) return false;
+    if (holder.host !== (0, import_node_os.hostname)()) return false;
+    if (holder.pid === process.pid) return _InstanceLock.held.has(this.filePath);
+    try {
+      process.kill(holder.pid, 0);
+      return true;
+    } catch (err) {
+      return err.code === "EPERM";
+    }
+  }
+  async acquire() {
+    if (this.held) return;
+    await (0, import_promises.mkdir)((0, import_node_path.dirname)(this.filePath), { recursive: true });
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const handle = await (0, import_promises.open)(this.filePath, "wx", 384);
+        try {
+          await handle.writeFile(this.record());
+        } finally {
+          await handle.close();
+        }
+        this.held = true;
+        _InstanceLock.held.add(this.filePath);
+        return;
+      } catch (err) {
+        if (err.code !== "EEXIST") throw err;
+        if (await this.holderIsAlive()) break;
+        await (0, import_promises.rm)(this.filePath, { force: true });
+      }
+    }
+    const holder = await this.readRecord();
+    throw new VrStatusError(
+      `Another instance already uses this token file${holder ? ` (pid ${holder.pid} on ${holder.host})` : ""}. Stop it first, or pass \`lock: false\` when only one process can run.`,
+      { code: "LOCKED" }
+    );
+  }
+  async release() {
+    if (!this.held) return;
+    this.held = false;
+    _InstanceLock.held.delete(this.filePath);
+    const holder = await this.readRecord();
+    if (holder && `${holder.host}:${holder.pid}` !== _InstanceLock.id()) return;
+    await (0, import_promises.rm)(this.filePath, { force: true }).catch(() => void 0);
+  }
+};
 
 // src/pkce.ts
 var import_node_crypto = require("crypto");
@@ -229,47 +367,55 @@ function toApiActivity(activity = {}) {
     platform: activity.platform ?? DEFAULT_ACTIVITY.platform
   };
 }
-async function requestJson(fetchImpl, url, { method = "POST", accessToken, body }) {
+async function requestJson(fetchImpl, url, { method = "POST", accessToken, body, timeoutMs = 0 }) {
   let response;
   try {
-    response = await fetchImpl(url, {
-      method,
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        "User-Agent": "discord-vr-status (node)"
-      },
-      body: body === void 0 ? void 0 : JSON.stringify(body)
-    });
+    response = await raceTimeout(
+      fetchImpl(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": "discord-vr-status (node)"
+        },
+        body: body === void 0 ? void 0 : JSON.stringify(body),
+        signal: timeoutSignal(timeoutMs)
+      }),
+      timeoutMs,
+      () => requestTimeoutError(url, timeoutMs)
+    );
   } catch (err) {
-    throw new VrStatusError(`Could not reach ${url}: ${err.message}`, { url, cause: err });
+    if (err?.code === "TIMEOUT") throw err;
+    throw networkError(url, err, timeoutMs);
   }
   if (!response.ok) throw await parseErrorResponse(response);
   if (response.status === 204) return null;
   const text = await response.text();
   return text ? JSON.parse(text) : null;
 }
-async function createHeadlessSession(fetchImpl, accessToken, activity, sessionToken) {
+async function createHeadlessSession(fetchImpl, accessToken, activity, sessionToken, timeoutMs = 0) {
   const payload = { activities: [toApiActivity(activity)] };
   if (sessionToken) payload.token = sessionToken;
   const json = await requestJson(fetchImpl, HEADLESS_SESSIONS_URL, {
     accessToken,
-    body: payload
+    body: payload,
+    timeoutMs
   });
   return json?.token ?? sessionToken ?? null;
 }
-async function deleteHeadlessSession(fetchImpl, accessToken, sessionToken) {
+async function deleteHeadlessSession(fetchImpl, accessToken, sessionToken, timeoutMs = 0) {
   await requestJson(fetchImpl, HEADLESS_SESSIONS_DELETE_URL, {
     accessToken,
-    body: { token: sessionToken }
+    body: { token: sessionToken },
+    timeoutMs
   });
 }
 
 // src/store.ts
-var import_promises = require("fs/promises");
-var import_node_os = require("os");
-var import_node_path = require("path");
+var import_promises2 = require("fs/promises");
+var import_node_os2 = require("os");
+var import_node_path2 = require("path");
 
 // src/tokens.ts
 function asString(value) {
@@ -319,7 +465,7 @@ function isExpiring(tokens, skewMs = REFRESH_SKEW_MS, now = Date.now()) {
 
 // src/store.ts
 function expandHome(filePath) {
-  return (0, import_node_path.resolve)(filePath.replace(/^~(?=$|\/)/, (0, import_node_os.homedir)()));
+  return (0, import_node_path2.resolve)(filePath.replace(/^~(?=$|\/)/, (0, import_node_os2.homedir)()));
 }
 var FileTokenStore = class {
   filePath;
@@ -330,7 +476,7 @@ var FileTokenStore = class {
   async load() {
     let data;
     try {
-      data = await (0, import_promises.readFile)(this.filePath, "utf8");
+      data = await (0, import_promises2.readFile)(this.filePath, "utf8");
     } catch (err) {
       if (err.code === "ENOENT") return null;
       throw err;
@@ -344,15 +490,15 @@ var FileTokenStore = class {
     }
   }
   async save(tokens) {
-    await (0, import_promises.mkdir)((0, import_node_path.dirname)(this.filePath), { recursive: true });
+    await (0, import_promises2.mkdir)((0, import_node_path2.dirname)(this.filePath), { recursive: true });
     const tmp = `${this.filePath}.${process.pid}.tmp`;
-    await (0, import_promises.writeFile)(tmp, `${JSON.stringify(serializeTokens(tokens), null, 2)}
+    await (0, import_promises2.writeFile)(tmp, `${JSON.stringify(serializeTokens(tokens), null, 2)}
 `, { mode: 384 });
-    await (0, import_promises.rename)(tmp, this.filePath);
-    await (0, import_promises.chmod)(this.filePath, 384).catch(() => void 0);
+    await (0, import_promises2.rename)(tmp, this.filePath);
+    await (0, import_promises2.chmod)(this.filePath, 384).catch(() => void 0);
   }
   async clear() {
-    await (0, import_promises.rm)(this.filePath, { force: true });
+    await (0, import_promises2.rm)(this.filePath, { force: true });
   }
 };
 var MemoryTokenStore = class {
@@ -388,16 +534,20 @@ var VrStatus = class extends import_node_events.EventEmitter {
   sessionReady = false;
   persistedSessionToken;
   stopping = null;
+  lock;
   constructor(options = {}) {
     super();
+    const intervalMs = Math.max(MIN_INTERVAL_MS, options.intervalMs ?? DEFAULT_INTERVAL_MS);
     this.options = {
       authFile: options.authFile ?? defaultAuthFile(),
       tokenStore: options.tokenStore ?? null,
       activity: { ...DEFAULT_ACTIVITY, ...options.activity ?? {} },
-      intervalMs: options.intervalMs ?? DEFAULT_INTERVAL_MS,
-      maxBackoffMs: options.maxBackoffMs ?? MAX_BACKOFF_MS,
+      intervalMs,
+      maxBackoffMs: Math.max(intervalMs, options.maxBackoffMs ?? MAX_BACKOFF_MS),
+      requestTimeoutMs: Math.max(0, options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS),
       deleteSessionOnStop: options.deleteSessionOnStop ?? true,
       keepProcessAlive: options.keepProcessAlive ?? false,
+      lock: options.lock ?? true,
       fetch: options.fetch ?? globalThis.fetch,
       logger: options.logger ?? null,
       clientId: options.clientId ?? META_APPLICATION_ID,
@@ -408,6 +558,7 @@ var VrStatus = class extends import_node_events.EventEmitter {
       throw new VrStatusError("No global fetch found. Use Node.js 18+ or pass `options.fetch`.");
     }
     this.store = this.options.tokenStore ?? new FileTokenStore(this.options.authFile);
+    this.lock = this.options.lock && this.store instanceof FileTokenStore ? new InstanceLock(`${this.store.filePath}.lock`) : null;
     this.tokens = normalizeTokens(options.tokens);
     this.sessionToken = this.tokens?.sessionToken ?? null;
     this.running = false;
@@ -419,6 +570,7 @@ var VrStatus = class extends import_node_events.EventEmitter {
   /** Emitting `error` without a listener would throw and kill the process. */
   emitError(error) {
     if (this.listenerCount("error") > 0) this.emit("error", error);
+    else this.log("error", error.message);
   }
   on(event, listener) {
     return super.on(event, listener);
@@ -456,12 +608,16 @@ var VrStatus = class extends import_node_events.EventEmitter {
     if (state && returnedState && returnedState !== state) {
       throw new VrStatusError("OAuth `state` mismatch. Start the login again and use the fresh URL.");
     }
+    if (state && !returnedState) {
+      this.log("warn", "The redirect URL carried no `state` parameter; continuing with PKCE only.");
+    }
     const tokens = await exchangeCode({
       code,
       codeVerifier: verifier,
       fetchImpl: this.options.fetch,
       clientId: this.options.clientId,
-      redirectUri: this.options.redirectUri
+      redirectUri: this.options.redirectUri,
+      timeoutMs: this.options.requestTimeoutMs
     });
     this.tokens = tokens;
     this.sessionToken = null;
@@ -502,20 +658,28 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
   /** Starts the keep-alive loop and creates the VR session immediately. */
   async start({ login = true } = {}) {
     if (this.running) return this;
-    if (!this.tokens) this.tokens = await this.store.load();
-    if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
-      if (!login) {
-        throw new VrStatusError(
-          "Not authenticated. Run `discord-vr-status login` first, then start the bot."
-        );
+    await this.lock?.acquire();
+    try {
+      if (!this.tokens) this.tokens = await this.store.load();
+      if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
+        if (!login) {
+          throw new VrStatusError(
+            "Not authenticated. Run `discord-vr-status login` first, then start the bot."
+          );
+        }
+        await this.login();
       }
-      await this.login();
+      this.running = true;
+      this.sessionReady = false;
+      await this.tick();
+      if (!this.running) throw this.lastError ?? new VrStatusError("The VR session could not be started.");
+      this.schedule();
+      return this;
+    } catch (err) {
+      this.running = false;
+      await this.lock?.release();
+      throw err;
     }
-    this.running = true;
-    this.sessionReady = false;
-    await this.tick();
-    if (this.running) this.schedule();
-    return this;
   }
   /** Stops the loop and, by default, deletes the headless session. */
   async stop({ deleteSession = this.options.deleteSessionOnStop } = {}) {
@@ -526,12 +690,27 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
         clearTimeout(this.timer);
         this.timer = null;
       }
-      const sessionToken = this.sessionToken;
-      if (deleteSession && sessionToken) {
+      const stored = this.sessionToken ? null : await this.store.load().catch(() => null);
+      const sessionToken = this.sessionToken ?? stored?.sessionToken ?? null;
+      let ownsFile = true;
+      if (deleteSession && sessionToken && this.lock) {
+        try {
+          await this.lock.acquire();
+        } catch (err) {
+          ownsFile = false;
+          this.log("warn", `Leaving the VR session alone: ${err.message}`);
+        }
+      }
+      if (deleteSession && sessionToken && ownsFile) {
         const accessToken = await this.validAccessToken().catch(() => null);
         if (accessToken) {
           try {
-            await deleteHeadlessSession(this.options.fetch, accessToken, sessionToken);
+            await deleteHeadlessSession(
+              this.options.fetch,
+              accessToken,
+              sessionToken,
+              this.options.requestTimeoutMs
+            );
             this.log("info", "VR session deleted.");
           } catch (err) {
             this.lastError = err;
@@ -547,6 +726,7 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
         await this.store.save(this.tokens).catch(() => void 0);
       }
       this.sessionReady = false;
+      await this.lock?.release();
       this.emit("stopped");
       return this;
     })();
@@ -585,7 +765,8 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
         refreshToken: this.tokens.refreshToken,
         fetchImpl: this.options.fetch,
         clientId: this.options.clientId,
-        previous: this.tokens
+        previous: this.tokens,
+        timeoutMs: this.options.requestTimeoutMs
       });
       this.persistedSessionToken = this.sessionToken;
       await this.store.save(this.tokens);
@@ -603,7 +784,8 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
         this.options.fetch,
         accessToken,
         this.options.activity,
-        this.sessionToken
+        this.sessionToken,
+        this.options.requestTimeoutMs
       );
     } catch (err) {
       const status = err.status;
@@ -614,7 +796,8 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
           this.options.fetch,
           accessToken,
           this.options.activity,
-          void 0
+          void 0,
+          this.options.requestTimeoutMs
         );
       }
       throw err;
@@ -652,6 +835,21 @@ After authorizing, copy the full oculus.com URL you were redirected to and paste
     } catch (err) {
       this.failures += 1;
       this.lastError = err;
+      if (isRevokedGrant(err)) {
+        this.running = false;
+        if (this.timer) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+        const error = new VrStatusError(
+          "The Discord authorization was revoked or expired. Run `discord-vr-status login` again.",
+          { code: "invalid_grant", cause: err }
+        );
+        this.lastError = error;
+        this.log("error", error.message);
+        this.emitError(error);
+        return;
+      }
       this.log("error", `Status update failed (attempt ${this.failures}): ${err.message}`);
       this.emitError(err);
     } finally {
@@ -677,7 +875,6 @@ function withTimeout(promise, ms, message) {
   if (!ms || !Number.isFinite(ms)) return promise;
   return new Promise((resolve2, reject) => {
     const timer = setTimeout(() => reject(new VrStatusError(message)), ms);
-    timer.unref?.();
     promise.then(
       (value) => {
         clearTimeout(timer);
@@ -758,10 +955,14 @@ function attachVrStatus(client, options = {}) {
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   DEFAULT_ACTIVITY,
+  DEFAULT_INTERVAL_MS,
   DEFAULT_SCOPES,
+  DEFAULT_TIMEOUT_MS,
   FileTokenStore,
+  MAX_BACKOFF_MS,
   META_APPLICATION_ID,
   META_REDIRECT_URL,
+  MIN_INTERVAL_MS,
   MemoryTokenStore,
   VrStatus,
   VrStatusError,
@@ -772,6 +973,7 @@ function attachVrStatus(client, options = {}) {
   deleteHeadlessSession,
   exchangeCode,
   isExpiring,
+  isRevokedGrant,
   normalizeTokens,
   parseRedirectUrl,
   refreshTokens,

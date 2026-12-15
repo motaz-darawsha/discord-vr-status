@@ -1,5 +1,5 @@
-import { L as Logger } from '../client-DIx8AoT5.mjs';
-export { t as VR_BOT_IDENTIFY } from '../client-DIx8AoT5.mjs';
+import { L as Logger } from '../client-DfU6qqw9.mjs';
+export { z as VR_BOT_IDENTIFY } from '../client-DfU6qqw9.mjs';
 import 'node:events';
 
 /** Guilds + GuildPresences. The presence intent is dropped automatically on 4014. */
@@ -16,10 +16,15 @@ interface CompanionActivity {
     type?: number;
     state?: string;
 }
+type CompanionStatus = 'online' | 'idle' | 'dnd' | 'invisible';
 interface CompanionOptions {
     token: string;
     refreshMs?: number;
     activity?: CompanionActivity | null;
+    /** Presence status the companion session reports. Default `online`. */
+    status?: CompanionStatus;
+    /** How long to wait for the gateway `READY` event. Default 20000 ms. */
+    startTimeoutMs?: number;
     WebSocket?: WebSocketCtor;
     intents?: number;
     properties?: Record<string, string>;
@@ -41,6 +46,8 @@ declare class VrGatewaySession {
     private intents;
     private readonly properties;
     private readonly activity;
+    private readonly status;
+    private readonly startTimeoutMs;
     private readonly refreshMs;
     private readonly logger;
     private socket;
@@ -136,6 +143,8 @@ interface AttachVrBotOptions {
     refreshMs?: number;
     /** Optional activity; `null` keeps the presence text-free. */
     activity?: CompanionActivity | null;
+    /** Presence status the companion reports. Default `online`. */
+    status?: CompanionStatus;
     WebSocket?: WebSocketCtor;
     logger?: Logger | Console | false;
 }
@@ -153,4 +162,4 @@ interface AttachVrBotResult {
  */
 declare function attachVrBot(client: BotClientLikeWithToken, options?: AttachVrBotOptions): Promise<AttachVrBotResult>;
 
-export { type AttachVrBotOptions, type AttachVrBotResult, type BotClientLike, type BotClientLikeWithToken, type ClientOptionsLike, type CompanionActivity, type CompanionOptions, type PresencePayload, type StartCompanionOptions, VR_COMPANION_INTENTS, type VrCompanion, VrGatewaySession, type WebSocketCtor, type WebSocketLike, attachVrBot, keepVrPresence, sendVrPresence, startVrCompanion, withVrBotIdentity };
+export { type AttachVrBotOptions, type AttachVrBotResult, type BotClientLike, type BotClientLikeWithToken, type ClientOptionsLike, type CompanionActivity, type CompanionOptions, type CompanionStatus, type PresencePayload, type StartCompanionOptions, VR_COMPANION_INTENTS, type VrCompanion, VrGatewaySession, type WebSocketCtor, type WebSocketLike, attachVrBot, keepVrPresence, sendVrPresence, startVrCompanion, withVrBotIdentity };

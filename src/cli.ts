@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, chmod, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
@@ -96,6 +96,8 @@ async function cmdLogin(values: ParsedValues): Promise<void> {
     request = created;
     await mkdir(dirname(file), { recursive: true });
     await writeFile(file, `${JSON.stringify(created, null, 2)}\n`, { mode: 0o600 });
+    // `mode` only applies when the file is created; an older, looser file would keep its mode.
+    await chmod(file, 0o600).catch(() => undefined);
 
     process.stdout.write(
       `\n1. Open this URL in your browser (any device works):\n\n${created.url}\n\n` +
@@ -135,7 +137,7 @@ async function cmdLogin(values: ParsedValues): Promise<void> {
   process.stdout.write(
     `\nLogged in. Tokens saved to ${vr.store instanceof FileTokenStore ? vr.store.filePath : 'the token store'}\n` +
       `Access token expires: ${result.expiresAt ?? 'unknown'}\n` +
-      'Start it with: npx github:motaz-darawsha/discord-vr-status run\n',
+      'Start it with: npx discord-vr-status run\n',
   );
 }
 
@@ -149,7 +151,13 @@ async function cmdRun(values: ParsedValues): Promise<void> {
 
   const shutdown = (): void => {
     process.stderr.write('\nStopping, deleting the VR session...\n');
-    void vr.stop().then(() => process.exit(0));
+    void vr
+      .stop()
+      .then(() => process.exit(0))
+      .catch((err: Error) => {
+        process.stderr.write(`Could not stop cleanly: ${err.message}\n`);
+        process.exit(1);
+      });
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

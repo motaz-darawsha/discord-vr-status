@@ -5,14 +5,17 @@ import {
   DEFAULT_ACTIVITY,
   DEFAULT_INTERVAL_MS,
   DEFAULT_SCOPES,
+  DEFAULT_TIMEOUT_MS,
   MAX_BACKOFF_MS,
   META_APPLICATION_ID,
   META_REDIRECT_URL,
+  MIN_INTERVAL_MS,
   type Activity,
   type ResolvedActivity,
 } from './constants.js';
 import { VrStatusError } from './errors.js';
-import { exchangeCode, refreshTokens, type FetchLike } from './http.js';
+import { exchangeCode, isRevokedGrant, refreshTokens, type FetchLike } from './http.js';
+import { InstanceLock } from './lock.js';
 import { buildAuthorizeUrl, createPkce, parseRedirectUrl } from './pkce.js';
 import {
   createHeadlessSession,
@@ -30,10 +33,15 @@ export interface VrStatusOptions {
   tokenStore?: TokenStore | null;
   tokens?: VrTokens | null;
   activity?: Activity;
+  /** Keep-alive interval. Clamped up to 10000: a shorter one gets the account rate limited. */
   intervalMs?: number;
   maxBackoffMs?: number;
+  /** Per-request timeout, so a stalled socket cannot wedge the loop. `0` disables it. */
+  requestTimeoutMs?: number;
   deleteSessionOnStop?: boolean;
   keepProcessAlive?: boolean;
+  /** Refuse to start when another process already runs on the same token file. Default `true`. */
+  lock?: boolean;
   fetch?: FetchLike;
   logger?: Logger | null;
   clientId?: string;
@@ -102,18 +110,23 @@ export class VrStatus extends EventEmitter {
   private sessionReady = false;
   private persistedSessionToken: string | null;
   private stopping: Promise<this> | null = null;
+  private readonly lock: InstanceLock | null;
 
   constructor(options: VrStatusOptions = {}) {
     super();
+
+    const intervalMs = Math.max(MIN_INTERVAL_MS, options.intervalMs ?? DEFAULT_INTERVAL_MS);
 
     this.options = {
       authFile: options.authFile ?? defaultAuthFile(),
       tokenStore: options.tokenStore ?? null,
       activity: { ...DEFAULT_ACTIVITY, ...(options.activity ?? {}) },
-      intervalMs: options.intervalMs ?? DEFAULT_INTERVAL_MS,
-      maxBackoffMs: options.maxBackoffMs ?? MAX_BACKOFF_MS,
+      intervalMs,
+      maxBackoffMs: Math.max(intervalMs, options.maxBackoffMs ?? MAX_BACKOFF_MS),
+      requestTimeoutMs: Math.max(0, options.requestTimeoutMs ?? DEFAULT_TIMEOUT_MS),
       deleteSessionOnStop: options.deleteSessionOnStop ?? true,
       keepProcessAlive: options.keepProcessAlive ?? false,
+      lock: options.lock ?? true,
       fetch: options.fetch ?? globalThis.fetch,
       logger: options.logger ?? null,
       clientId: options.clientId ?? META_APPLICATION_ID,
@@ -126,6 +139,10 @@ export class VrStatus extends EventEmitter {
     }
 
     this.store = this.options.tokenStore ?? new FileTokenStore(this.options.authFile);
+    this.lock =
+      this.options.lock && this.store instanceof FileTokenStore
+        ? new InstanceLock(`${this.store.filePath}.lock`)
+        : null;
     this.tokens = normalizeTokens(options.tokens);
     this.sessionToken = this.tokens?.sessionToken ?? null;
     this.running = false;
@@ -139,6 +156,7 @@ export class VrStatus extends EventEmitter {
   /** Emitting `error` without a listener would throw and kill the process. */
   emitError(error: Error): void {
     if (this.listenerCount('error') > 0) this.emit('error', error);
+    else this.log('error', error.message);
   }
 
   on(event: 'ready', listener: (info: ReadyInfo) => void): this;
@@ -189,6 +207,11 @@ export class VrStatus extends EventEmitter {
     if (state && returnedState && returnedState !== state) {
       throw new VrStatusError('OAuth `state` mismatch. Start the login again and use the fresh URL.');
     }
+    if (state && !returnedState) {
+      // Some redirect pages drop `state`. PKCE still binds the code to this verifier,
+      // so this is logged rather than fatal.
+      this.log('warn', 'The redirect URL carried no `state` parameter; continuing with PKCE only.');
+    }
 
     const tokens = await exchangeCode({
       code,
@@ -196,6 +219,7 @@ export class VrStatus extends EventEmitter {
       fetchImpl: this.options.fetch,
       clientId: this.options.clientId,
       redirectUri: this.options.redirectUri,
+      timeoutMs: this.options.requestTimeoutMs,
     });
 
     this.tokens = tokens;
@@ -237,24 +261,33 @@ export class VrStatus extends EventEmitter {
   /** Starts the keep-alive loop and creates the VR session immediately. */
   async start({ login = true }: { login?: boolean } = {}): Promise<this> {
     if (this.running) return this;
+    await this.lock?.acquire();
 
-    if (!this.tokens) this.tokens = await this.store.load();
+    try {
+      if (!this.tokens) this.tokens = await this.store.load();
 
-    if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
-      if (!login) {
-        throw new VrStatusError(
-          'Not authenticated. Run `discord-vr-status login` first, then start the bot.',
-        );
+      if (!this.tokens?.accessToken && !this.tokens?.refreshToken) {
+        if (!login) {
+          throw new VrStatusError(
+            'Not authenticated. Run `discord-vr-status login` first, then start the bot.',
+          );
+        }
+        await this.login();
       }
-      await this.login();
+
+      this.running = true;
+      this.sessionReady = false;
+
+      await this.tick();
+
+      if (!this.running) throw this.lastError ?? new VrStatusError('The VR session could not be started.');
+      this.schedule();
+      return this;
+    } catch (err) {
+      this.running = false;
+      await this.lock?.release();
+      throw err;
     }
-
-    this.running = true;
-    this.sessionReady = false;
-
-    await this.tick();
-    if (this.running) this.schedule();
-    return this;
   }
 
   /** Stops the loop and, by default, deletes the headless session. */
@@ -268,12 +301,34 @@ export class VrStatus extends EventEmitter {
         this.timer = null;
       }
 
-      const sessionToken = this.sessionToken;
-      if (deleteSession && sessionToken) {
+      // `status()` and the CLI logout path load tokens without assigning `this.tokens`,
+      // so read the session token back from the store: otherwise logout clears the file
+      // and leaves the live session on the account.
+      const stored = this.sessionToken ? null : await this.store.load().catch(() => null);
+      const sessionToken = this.sessionToken ?? stored?.sessionToken ?? null;
+
+      // Deleting a session under another live process would stop its badge, so only the
+      // owner of the token file may delete it. A failed acquire here is reported, not fatal.
+      let ownsFile = true;
+      if (deleteSession && sessionToken && this.lock) {
+        try {
+          await this.lock.acquire();
+        } catch (err) {
+          ownsFile = false;
+          this.log('warn', `Leaving the VR session alone: ${(err as Error).message}`);
+        }
+      }
+
+      if (deleteSession && sessionToken && ownsFile) {
         const accessToken = await this.validAccessToken().catch(() => null);
         if (accessToken) {
           try {
-            await deleteHeadlessSession(this.options.fetch, accessToken, sessionToken);
+            await deleteHeadlessSession(
+              this.options.fetch,
+              accessToken,
+              sessionToken,
+              this.options.requestTimeoutMs,
+            );
             this.log('info', 'VR session deleted.');
           } catch (err) {
             this.lastError = err as Error;
@@ -291,6 +346,7 @@ export class VrStatus extends EventEmitter {
       }
 
       this.sessionReady = false;
+      await this.lock?.release();
       this.emit('stopped');
       return this;
     })();
@@ -335,6 +391,7 @@ export class VrStatus extends EventEmitter {
         fetchImpl: this.options.fetch,
         clientId: this.options.clientId,
         previous: this.tokens,
+        timeoutMs: this.options.requestTimeoutMs,
       });
       this.persistedSessionToken = this.sessionToken;
       await this.store.save(this.tokens);
@@ -355,6 +412,7 @@ export class VrStatus extends EventEmitter {
         accessToken,
         this.options.activity,
         this.sessionToken,
+        this.options.requestTimeoutMs,
       );
     } catch (err) {
       const status = (err as VrStatusError).status;
@@ -367,6 +425,7 @@ export class VrStatus extends EventEmitter {
           accessToken,
           this.options.activity,
           undefined,
+          this.options.requestTimeoutMs,
         );
       }
       throw err;
@@ -410,6 +469,25 @@ export class VrStatus extends EventEmitter {
     } catch (err) {
       this.failures += 1;
       this.lastError = err as Error;
+
+      // A revoked grant never recovers. Stop the loop and ask for a new login
+      // instead of retrying forever behind a backoff.
+      if (isRevokedGrant(err)) {
+        this.running = false;
+        if (this.timer) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+        const error = new VrStatusError(
+          'The Discord authorization was revoked or expired. Run `discord-vr-status login` again.',
+          { code: 'invalid_grant', cause: err },
+        );
+        this.lastError = error;
+        this.log('error', error.message);
+        this.emitError(error);
+        return;
+      }
+
       this.log('error', `Status update failed (attempt ${this.failures}): ${(err as Error).message}`);
       this.emitError(err as Error);
     } finally {
@@ -441,7 +519,6 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
 
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => reject(new VrStatusError(message)), ms);
-    timer.unref?.();
     promise.then(
       (value) => {
         clearTimeout(timer);

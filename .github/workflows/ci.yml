@@ -33,6 +33,10 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      - name: Audit dependencies
+        if: matrix.node == 22
+        run: npm audit --audit-level=high
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -49,3 +53,31 @@ jobs:
             git diff --stat -- dist
             exit 1
           fi
+
+  pack:
+    name: Pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
+
+      - name: Package contains the CLI and both module formats
+        run: |
+          tar -tzf "$(npm pack --silent)" > pack.txt
+          for file in package/dist/cli.cjs package/dist/index.cjs package/dist/index.mjs \
+                      package/dist/bot/index.cjs package/dist/bot/index.mjs; do
+            grep -qx "$file" pack.txt || { echo "::error::$file missing from the tarball"; exit 1; }
+          done
+          ! grep -E '^package/(src|test)/' pack.txt

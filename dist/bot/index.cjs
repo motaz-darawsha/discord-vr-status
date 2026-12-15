@@ -125,6 +125,8 @@ var VrGatewaySession = class {
   intents;
   properties;
   activity;
+  status;
+  startTimeoutMs;
   refreshMs;
   logger;
   socket = null;
@@ -141,6 +143,8 @@ var VrGatewaySession = class {
     this.intents = options.intents ?? VR_COMPANION_INTENTS;
     this.properties = options.properties ?? { ...VR_BOT_IDENTIFY };
     this.activity = options.activity ?? null;
+    this.status = options.status ?? "online";
+    this.startTimeoutMs = options.startTimeoutMs ?? 2e4;
     this.refreshMs = options.refreshMs ?? 2e4;
     this.logger = options.logger ?? console;
   }
@@ -155,10 +159,13 @@ var VrGatewaySession = class {
     await new Promise((resolve) => {
       if (this.ready) return resolve();
       this.readyWaiters.push(resolve);
-      const timer = setTimeout(resolve, 2e4);
+      const timer = setTimeout(resolve, this.startTimeoutMs);
       timer.unref?.();
     });
-    if (!this.ready) throw new VrStatusError("The companion session did not become ready in time.");
+    if (!this.ready) {
+      await this.stop();
+      throw new VrStatusError("The companion session did not become ready in time.");
+    }
     return this;
   }
   connect() {
@@ -218,6 +225,11 @@ var VrGatewaySession = class {
     if (this.refresh) clearInterval(this.refresh);
     this.ready = false;
     if (this.stopped) return;
+    if (code === 4004) {
+      this.stopped = true;
+      this.log("error", "companion authentication failed (4004); check the bot token");
+      return;
+    }
     if (code === 4014 && this.intents !== 1) {
       this.intents = 1;
       this.log("warn", "presence intent is disabled; retrying with Guilds only");
@@ -239,7 +251,13 @@ var VrGatewaySession = class {
     ] : [];
     const payload = {
       op: 3,
-      d: { status: "online", since: 0, afk: false, activities, client_status: { vr: "online" } }
+      d: {
+        status: this.status,
+        since: 0,
+        afk: false,
+        activities,
+        client_status: { vr: "online" }
+      }
     };
     this.send(payload);
     return payload;
@@ -333,6 +351,7 @@ async function attachVrBot(client, options = {}) {
     intervalMs = 2e4,
     refreshMs = intervalMs,
     activity = null,
+    status,
     WebSocket,
     logger = console
   } = options;
@@ -341,20 +360,23 @@ async function attachVrBot(client, options = {}) {
     stops.push(keepVrPresence(client, { intervalMs, logger }));
     return {
       stop() {
-        for (const stop of stops) void stop();
+        for (const stop2 of stops) void stop2();
       }
     };
   }
   if (!token) {
     throw new Error("attachVrBot needs a token: pass `token` or start a logged-in discord.js client.");
   }
-  const companion = await startVrCompanion({ token, refreshMs, activity, WebSocket, logger });
+  const companion = await startVrCompanion({ token, refreshMs, activity, status, WebSocket, logger });
   stops.push(companion.stop);
+  const stop = () => {
+    client.off?.("invalidated", stop);
+    for (const entry of stops) void entry();
+  };
+  client.on?.("invalidated", stop);
   return {
     companion: companion.client,
-    stop() {
-      for (const stop of stops) void stop();
-    }
+    stop
   };
 }
 // Annotate the CommonJS export names for ESM import in node:
