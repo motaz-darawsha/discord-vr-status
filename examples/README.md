@@ -12,7 +12,7 @@ Small, runnable examples for both paths. Every folder is self-contained: `cd` in
 The examples install the tagged release:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.0.1
+npm install github:motaz-darawsha/discord-vr-status#v1.0.2
 ```
 
 > [!WARNING]
@@ -23,12 +23,12 @@ npm install github:motaz-darawsha/discord-vr-status#v1.0.1
 
 ## Why the Pterodactyl example is different
 
-A panel console is not a terminal. It sends stdin to the running process, and the process
-usually starts as `node index.mjs`, so the interactive `login` prompt has nothing to read from.
-The panel example therefore expects `auth.json` to be created on your own computer and uploaded
-to the server once. After that, the server only reads it.
+A panel console is not a terminal, so the CLI's built-in prompt refuses to run there. But the
+console still sends what you type to the process's stdin. The panel example therefore logs in
+without any TTY: it prints the authorize URL, reads the pasted `oculus.com` redirect with
+`readline` over stdin, and saves `auth.json`. No computer or SSH required.
 
-The generic CLI supports the same split for any other headless host:
+The CLI's two-step flow is still there for hosts where you do have a shell:
 
 ```bash
 discord-vr-status login --print-url --auth-file ./auth.json   # exits 0, prints the URL

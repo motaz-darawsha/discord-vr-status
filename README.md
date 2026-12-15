@@ -37,17 +37,17 @@ Written in **TypeScript**, shipped as **CommonJS and ESM** with type definitions
 Install the tagged release from GitHub — the package is not published to npm:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.0.1
+npm install github:motaz-darawsha/discord-vr-status#v1.0.2
 ```
 
 Or run the CLI without installing anything:
 
 ```bash
-npx github:motaz-darawsha/discord-vr-status#v1.0.1 login
+npx github:motaz-darawsha/discord-vr-status#v1.0.2 login
 ```
 
 The commands below assume the package is installed, so `npx discord-vr-status` uses the local
-binary. Pin the tag (`#v1.0.1`) instead of `main`: a branch moves, a tag does not.
+binary. Pin the tag (`#v1.0.2`) instead of `main`: a branch moves, a tag does not.
 
 Requirements: **Node.js 18.17+**. The bot companion uses the built-in `WebSocket` on
 Node 22+; on older runtimes install the optional peer `ws`.
@@ -221,7 +221,7 @@ status of a normal session far more aggressively, so the badge can drop between 
 ## Running as a service
 
 Panel and container hosts give you a console, not a terminal, and they recreate the container on
-restart. Three things follow:
+restart. Four things follow:
 
 - **Set `keepProcessAlive: true`** — otherwise the process exits right after `start()` and the
   host reports a crash loop.
@@ -231,15 +231,18 @@ restart. Three things follow:
   two sessions on one account, each overwriting the other's token. The default `lock` writes
   `<authFile>.lock` and the second process exits with `LOCKED`. A lock left by a dead pid on the
   same host is taken over automatically; a different hostname is treated as stale.
-- **`login` needs a TTY.** It refuses to prompt without one, so use the two-step flow:
+- **The built-in login prompt needs a TTY.** A panel console is not one, but it *is* stdin, so
+  you can read the redirect yourself. The
+  [Pterodactyl example](examples/account-pterodactyl-panel) does exactly that: it prints the
+  authorize URL and reads the pasted redirect from the console. If you have a shell instead,
+  use the two-step CLI:
 
 ```bash
-discord-vr-status login                       # prints the authorize URL
-discord-vr-status login --url "<oculus-url>"  # finishes it within 10 minutes
+discord-vr-status login --print-url --auth-file ./auth.json
+discord-vr-status login --url "<oculus-url>" --auth-file ./auth.json
 ```
 
-From code, pass `readRedirectUrl` to `login()`: the default prompt throws when there is no TTY,
-and a `readline` over a piped stdin is enough.
+From code, pass `readRedirectUrl` to `login()` — a `readline` over a piped stdin is enough.
 
 Installing straight from GitHub needs `git` inside the image. On a minimal Node image that is
 missing, `npm install` fails before the package is ever fetched.
