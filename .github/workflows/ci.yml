@@ -33,9 +33,11 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
-      - name: Audit dependencies
+      - name: Audit the published dependency tree
         if: matrix.node == 22
-        run: npm audit --audit-level=high
+        # The package ships with zero runtime dependencies. Dev-only advisories
+        # (vitest/vite/esbuild) never reach a consumer and are tracked by Dependabot.
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Typecheck
         run: npm run typecheck
