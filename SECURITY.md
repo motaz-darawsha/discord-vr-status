@@ -48,5 +48,5 @@ only the Deauthorize button does that.
 
 ## Supported versions
 
-Only the latest release receives fixes. Releases are published to npm (`discord-vr-status`) and
-tagged on GitHub; install a tagged version rather than tracking `main`.
+Only the latest release receives fixes. Releases are tagged on GitHub; install a tag
+(`github:motaz-darawsha/discord-vr-status#v1.2.3`) rather than tracking `main`.

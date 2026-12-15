@@ -27,9 +27,7 @@
   "files": [
     "dist"
   ],
-  "publishConfig": {
-    "access": "public"
-  },
+  "private": true,
   "sideEffects": false,
   "engines": {
     "node": ">=18.17"
@@ -47,8 +45,7 @@
     "dev": "tsup --watch",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+    "test:watch": "vitest"
   },
   "peerDependencies": {
     "discord.js": ">=14",

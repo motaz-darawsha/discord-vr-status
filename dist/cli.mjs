@@ -912,7 +912,7 @@ var require_cli = __commonJS({
     var USAGE = `discord-vr-status \u2014 give your Discord account the green VR indicator
 
 Usage:
-  discord-vr-status login   [--auth-file <path>] [--url <redirect-url>]
+  discord-vr-status login   [--auth-file <path>] [--url <redirect-url>] [--print-url]
   discord-vr-status run     [--auth-file <path>] [--interval <ms>] [--name <text>]
   discord-vr-status status  [--auth-file <path>]
   discord-vr-status logout  [--auth-file <path>]
@@ -921,6 +921,7 @@ Usage:
 Options:
   --auth-file <path>   Token cache file (default: $DISCORD_VR_AUTH_FILE, $AUTH_FILE_PATH or ./auth.json)
   --url <redirect-url> Finish a login started elsewhere (no terminal prompt needed)
+  --print-url          Print the authorize URL and exit; finish later with --url
   --interval <ms>      Keep-alive interval in milliseconds (default: 60000)
   --name <text>        Activity name used for the VR session (default: "~~")
 `;
@@ -934,6 +935,7 @@ Options:
           url: { type: "string" },
           interval: { type: "string" },
           name: { type: "string" },
+          "print-url": { type: "boolean" },
           help: { type: "boolean", short: "h" }
         }
       });
@@ -1000,6 +1002,7 @@ ${created.url}
         );
       }
       let input = values.url;
+      if (!input && values["print-url"]) return;
       if (!input) {
         if (!process.stdin.isTTY) {
           throw new VrStatusError(

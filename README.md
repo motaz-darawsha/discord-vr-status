@@ -34,11 +34,7 @@ Written in **TypeScript**, shipped as **CommonJS and ESM** with type definitions
 
 ## Install
 
-```bash
-npm install discord-vr-status
-```
-
-If npm does not have the release yet, the tagged GitHub version works the same:
+Install the tagged release from GitHub — the package is not published to npm:
 
 ```bash
 npm install github:motaz-darawsha/discord-vr-status#v1.0.1
@@ -47,8 +43,11 @@ npm install github:motaz-darawsha/discord-vr-status#v1.0.1
 Or run the CLI without installing anything:
 
 ```bash
-npx discord-vr-status login
+npx github:motaz-darawsha/discord-vr-status#v1.0.1 login
 ```
+
+The commands below assume the package is installed, so `npx discord-vr-status` uses the local
+binary. Pin the tag (`#v1.0.1`) instead of `main`: a branch moves, a tag does not.
 
 Requirements: **Node.js 18.17+**. The bot companion uses the built-in `WebSocket` on
 Node 22+; on older runtimes install the optional peer `ws`.
@@ -69,11 +68,14 @@ From a phone or a headless server, split the flow in two:
 
 ```bash
 # 1. print the URL and keep the pending login for 10 minutes
-npx discord-vr-status login
+npx discord-vr-status login --print-url
 
 # 2. paste the oculus.com URL you were redirected to
 npx discord-vr-status login --url "https://oculus.com/oauth_account_linking/..."
 ```
+
+`--print-url` exits cleanly after printing, so it also works in a panel console with no TTY
+(see [`examples/account-pterodactyl-panel`](examples/account-pterodactyl-panel)).
 
 From code:
 
@@ -155,6 +157,8 @@ instead of blocking on a prompt it cannot show.
 | CLI flag | Default | Purpose |
 |---|---|---|
 | `--auth-file <path>` | `$DISCORD_VR_AUTH_FILE`, `$AUTH_FILE_PATH`, or `auth.json` | Token cache |
+| `--url <redirect-url>` | — | Finish a login started somewhere else |
+| `--print-url` | off | Print the authorize URL and exit; finish later with `--url` |
 | `--interval <ms>` | `60000` | Keep-alive interval (min 10000) |
 | `--name <text>` | `"~~"` | Activity name attached to the session |
 
@@ -242,6 +246,20 @@ missing, `npm install` fails before the package is ever fetched.
 
 ---
 
+## Examples
+
+Runnable examples live in [`examples/`](examples):
+
+| Example | Use it for |
+|---|---|
+| [`account-standalone`](examples/account-standalone) | Local script, interactive login |
+| [`account-pterodactyl-panel`](examples/account-pterodactyl-panel) | Panel host with no TTY: upload `auth.json` once, SIGTERM cleanup |
+| [`bot-discordjs`](examples/bot-discordjs) | Adding the badge to a discord.js bot |
+
+Each folder has its own `package.json` and README.
+
+---
+
 ## How it works
 
 `client_status` is a per-session value. Discord only creates `vr` for a **headless
@@ -283,6 +301,7 @@ src/
     companion.ts   silent Gateway session
     index.ts       attachVrBot and the public bot API
 test/              vitest suites (TypeScript)
+examples/          runnable account and bot examples
 dist/              build output (cjs, mjs, d.ts) — generated
 ```
 

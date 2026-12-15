@@ -1,0 +1,11 @@
+{
+  "name": "discord-vr-status-example-pterodactyl",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node index.mjs"
+  },
+  "dependencies": {
+    "discord-vr-status": "github:motaz-darawsha/discord-vr-status#v1.0.1"
+  }
+}
