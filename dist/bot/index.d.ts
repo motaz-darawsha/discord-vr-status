@@ -1,5 +1,5 @@
 import { L as Logger } from '../client-DfU6qqw9.js';
-export { z as VR_BOT_IDENTIFY } from '../client-DfU6qqw9.js';
+export { z as VR_BOT_IDENTIFY, o as VrStatusError } from '../client-DfU6qqw9.js';
 import 'node:events';
 
 /** Guilds + GuildPresences. The presence intent is dropped automatically on 4014. */

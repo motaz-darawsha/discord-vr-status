@@ -1,6 +1,8 @@
-# Account — standalone script
+# Account: standalone script
 
 Keeps the VR indicator on your own Discord account from one Node.js process.
+
+Requires Node 22.4+.
 
 ## Run
 

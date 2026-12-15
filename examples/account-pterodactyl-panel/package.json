@@ -6,6 +6,9 @@
     "start": "node index.mjs"
   },
   "dependencies": {
-    "discord-vr-status": "github:motaz-darawsha/discord-vr-status#v1.0.2"
+    "discord-vr-status": "github:motaz-darawsha/discord-vr-status#v1.1.0"
+  },
+  "engines": {
+    "node": ">=22.4.0"
   }
 }

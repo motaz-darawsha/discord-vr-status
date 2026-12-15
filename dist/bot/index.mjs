@@ -340,6 +340,7 @@ export {
   VR_BOT_IDENTIFY,
   VR_COMPANION_INTENTS,
   VrGatewaySession,
+  VrStatusError,
   attachVrBot,
   keepVrPresence,
   sendVrPresence,

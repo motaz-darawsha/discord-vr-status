@@ -1,12 +1,12 @@
 <p align="center">
   <strong>discord-vr-status</strong><br/>
-  <em>The green VR headset badge for Discord — from a CLI on your account, or as a module for any discord.js bot.</em>
+  <em>The green VR headset badge for Discord, from a CLI on your account or as a module for a discord.js bot.</em>
 </p>
 
 <p align="center">
   <a href="https://github.com/motaz-darawsha/discord-vr-status/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/motaz-darawsha/discord-vr-status/actions/workflows/ci.yml/badge.svg" /></a>
   <a href="https://github.com/motaz-darawsha/discord-vr-status/stargazers"><img alt="Stars" src="https://img.shields.io/github/stars/motaz-darawsha/discord-vr-status" /></a>
-  <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D18.17-339933?logo=node.js&logoColor=white" />
+  <img alt="Node" src="https://img.shields.io/badge/node-%3E%3D22.4-339933?logo=node.js&logoColor=white" />
   <img alt="License" src="https://img.shields.io/badge/license-MIT-blue" />
   <img alt="Runtime dependencies" src="https://img.shields.io/badge/runtime%20deps-0-brightgreen" />
 </p>
@@ -18,39 +18,43 @@
 Discord shows a small headset icon next to your name when it believes your session is a VR
 client. This project creates that session.
 
-- **Account** — OAuth2 + PKCE login, a *headless session* kept alive for you. Verified in
-  production; this is the reliable path.
-- **Bot** — a zero-dependency module for **discord.js v14+** that adds the same indicator to
-  a bot through a silent companion session. Experimental and documented as such.
+- Account: OAuth2 with PKCE and a headless session kept alive for you. This path is verified in
+  production.
+- Bot: a module for discord.js 14 that adds the same indicator through a silent companion
+  session. The bot path is experimental.
 
-Written in **TypeScript**, shipped as **CommonJS and ESM** with type definitions.
+Written in TypeScript, shipped as CommonJS and ESM with type definitions.
 
 > [!IMPORTANT]
-> The VR indicator is an undocumented Discord feature. The account path is verified; the
-> bot path can be changed or ignored by Discord at any time. Nothing here is affiliated
-> with Discord or Meta.
+> The VR indicator is an undocumented Discord feature. The bot path can be changed or ignored
+> by Discord at any time. Nothing here is affiliated with Discord or Meta.
 
 ---
 
 ## Install
 
-Install the tagged release from GitHub — the package is not published to npm:
+Install the tagged release from GitHub. The package is not published to npm:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.0.2
+npm install github:motaz-darawsha/discord-vr-status#v1.1.0
 ```
 
 Or run the CLI without installing anything:
 
 ```bash
-npx github:motaz-darawsha/discord-vr-status#v1.0.2 login
+npx github:motaz-darawsha/discord-vr-status#v1.1.0 login
 ```
 
 The commands below assume the package is installed, so `npx discord-vr-status` uses the local
-binary. Pin the tag (`#v1.0.2`) instead of `main`: a branch moves, a tag does not.
+binary. Pin the tag (`#v1.1.0`) instead of `main`: a branch moves, a tag does not.
 
-Requirements: **Node.js 18.17+**. The bot companion uses the built-in `WebSocket` on
-Node 22+; on older runtimes install the optional peer `ws`.
+Requires **Node.js 22.4+**. Node 18 and 20 are end-of-life. The companion uses the global
+`WebSocket`, which is stable from Node 22.4, so it needs no extra package. The optional `ws`
+peer remains as a fallback for runtimes that disable the built-in client.
+
+discord.js 14.28 itself declares Node 18, but this project supports only the Node lines that
+still receive security fixes. discord.js 15 is a pre-release that requires Node 24 and is not
+supported yet.
 
 ---
 
@@ -84,14 +88,14 @@ import { VrStatus } from 'discord-vr-status';
 
 const vr = new VrStatus({
   authFile: './auth.json',
-  keepProcessAlive: true, // required outside a discord.js bot — see below
+  keepProcessAlive: true, // required outside a discord.js bot; see below
 });
 
 vr.on('ready', () => console.log('VR session live'));
 vr.on('error', (error) => console.error(error.message));
 
 await vr.start();
-console.log('running — Ctrl+C to stop');
+console.log('running. Press Ctrl+C to stop.');
 
 process.once('SIGINT', async () => {
   await vr.stop(); // deletes the session
@@ -102,7 +106,7 @@ process.once('SIGINT', async () => {
 > [!IMPORTANT]
 > `start()` only arms a timer, and that timer is `unref`'d unless `keepProcessAlive` is set.
 > In a discord.js bot something else always holds the event loop, so the default is fine. In a
-> standalone script the process exits the moment `start()` returns — set `keepProcessAlive: true`.
+> standalone script the process exits the moment `start()` returns; set `keepProcessAlive: true`.
 
 | Option | Default | Purpose |
 |---|---|---|
@@ -122,15 +126,15 @@ process.once('SIGINT', async () => {
 
 Methods: `start({ login })`, `stop({ deleteSession })`,
 `login({ onAuthorizeUrl, readRedirectUrl, timeoutMs })`, `setActivity(activity)`, `status()`.
-To finish a login somewhere else — a phone, a panel console — call `createLoginUrl()` and then
-`completeLogin({ redirectUrl, verifier, state })`; that is what the two-step CLI above does.
+To finish a login somewhere else, such as a phone or a panel console, call `createLoginUrl()`
+and then `completeLogin({ redirectUrl, verifier, state })`. The two-step CLI above does the same.
 
 Events: `ready`, `login`, `refreshed`, `stopped`, `error`.
 
 When Discord revokes the authorization, the loop stops on the first `invalid_grant` instead of
 retrying forever, and the error asks for a new `login`. A network failure keeps retrying with
-backoff. Two processes on the same token file would fight over the session — the second one exits
-with `LOCKED` instead. Pass `lock: false` only when you know a single process runs.
+backoff. Two processes on the same token file would fight over the session, so the second exits
+with `LOCKED`. Pass `lock: false` only when you know a single process runs.
 
 Inside a discord.js bot:
 
@@ -157,13 +161,13 @@ instead of blocking on a prompt it cannot show.
 | CLI flag | Default | Purpose |
 |---|---|---|
 | `--auth-file <path>` | `$DISCORD_VR_AUTH_FILE`, `$AUTH_FILE_PATH`, or `auth.json` | Token cache |
-| `--url <redirect-url>` | — | Finish a login started somewhere else |
+| `--url <redirect-url>` | none | Finish a login started somewhere else |
 | `--print-url` | off | Print the authorize URL and exit; finish later with `--url` |
 | `--interval <ms>` | `60000` | Keep-alive interval (min 10000) |
 | `--name <text>` | `"~~"` | Activity name attached to the session |
 
 `status` prints the auth file, authentication state, session state and token expiry.
-`logout` deletes the session on Discord and then the token file; deleting the file without
+`logout` deletes the session on Discord and then the token file. Deleting the file without
 `logout` leaves the badge on your profile until Discord expires the session.
 
 ---
@@ -179,16 +183,15 @@ const client = new Client(
 );
 
 client.once(Events.ClientReady, () => {
-  // attachVrBot is async: without the catch a missing token crashes the process.
+  // attachVrBot is async. Without the catch a missing token crashes the process.
   void attachVrBot(client).catch((error) => console.error('[vr]', error.message));
 });
 
 client.login(process.env.DISCORD_BOT_TOKEN);
 ```
 
-The companion is a **raw Gateway session**, not a discord.js client: the library re-sends
-its own presence and Discord recomputes the client status away. It needs no messages, no
-commands, no events.
+The companion is a raw Gateway session, not a discord.js client. It re-sends its own presence,
+and Discord recomputes the client status away. It does not need messages, commands, or events.
 
 | Export | Purpose |
 |---|---|
@@ -207,14 +210,14 @@ Options for `attachVrBot`: `companion` (default `true`), `token` (default
 The companion also stops itself when discord.js emits `invalidated`, so a re-login does not leave
 it connected to the old session.
 
-With `companion: false` no second session is opened: the library only re-sends `op 3` on the
+With `companion: false`, no second session opens. The library only re-sends `op 3` on the
 existing discord.js connection. That costs no extra token use, but Discord recomputes the client
 status of a normal session far more aggressively, so the badge can drop between refreshes.
 
 > [!WARNING]
-> Bots cannot create headless sessions — Discord answers
+> Bots cannot create headless sessions; Discord answers
 > `403 Bots cannot use this endpoint`. The companion works by merging a second Gateway
-> session into the same bot account. Treat it as experimental.
+> session into the same bot account.
 
 ---
 
@@ -223,16 +226,16 @@ status of a normal session far more aggressively, so the badge can drop between 
 Panel and container hosts give you a console, not a terminal, and they recreate the container on
 restart. Four things follow:
 
-- **Set `keepProcessAlive: true`** — otherwise the process exits right after `start()` and the
-  host reports a crash loop.
-- **Keep `auth.json` in the persistent working directory.** The tokens survive a restart. The
+- Set `keepProcessAlive: true`. Otherwise the process exits right after `start()` and the host
+  reports a crash loop.
+- Keep `auth.json` in the persistent working directory. The tokens survive a restart. The
   session token inside may be stale; the client detects the rejection and opens a new session.
-- **Do not start two copies.** A panel that restarts before the old process dies would give you
+- Do not start two copies. A panel that restarts before the old process dies would give you
   two sessions on one account, each overwriting the other's token. The default `lock` writes
   `<authFile>.lock` and the second process exits with `LOCKED`. A lock left by a dead pid on the
   same host is taken over automatically; a different hostname is treated as stale.
-- **The built-in login prompt needs a TTY.** A panel console is not one, but it *is* stdin, so
-  you can read the redirect yourself. The
+- The built-in login prompt needs a TTY. A panel console is not one, but it is stdin, so you
+  can read the redirect yourself. The
   [Pterodactyl example](examples/account-pterodactyl-panel) does exactly that: it prints the
   authorize URL and reads the pasted redirect from the console. If you have a shell instead,
   use the two-step CLI:
@@ -242,7 +245,7 @@ discord-vr-status login --print-url --auth-file ./auth.json
 discord-vr-status login --url "<oculus-url>" --auth-file ./auth.json
 ```
 
-From code, pass `readRedirectUrl` to `login()` — a `readline` over a piped stdin is enough.
+From code, pass `readRedirectUrl` to `login()`. A `readline` over a piped stdin is enough.
 
 Installing straight from GitHub needs `git` inside the image. On a minimal Node image that is
 missing, `npm install` fails before the package is ever fetched.
@@ -256,7 +259,7 @@ Runnable examples live in [`examples/`](examples):
 | Example | Use it for |
 |---|---|
 | [`account-standalone`](examples/account-standalone) | Local script, interactive login |
-| [`account-pterodactyl-panel`](examples/account-pterodactyl-panel) | Panel host with no TTY: upload `auth.json` once, SIGTERM cleanup |
+| [`account-pterodactyl-panel`](examples/account-pterodactyl-panel) | Panel host without a TTY: log in from the console, SIGTERM cleanup |
 | [`bot-discordjs`](examples/bot-discordjs) | Adding the badge to a discord.js bot |
 
 Each folder has its own `package.json` and README.
@@ -265,21 +268,20 @@ Each folder has its own `package.json` and README.
 
 ## How it works
 
-`client_status` is a per-session value. Discord only creates `vr` for a **headless
-session**, a session without a front-facing app.
+`client_status` is a per-session value. Discord only creates `vr` for a headless session, a
+session without a front-facing app.
 
-- **Account** — Discord's OAuth2 flow against the Meta application (which is whitelisted
-  for the private `activities.write` scope), then
-  `POST /users/@me/headless-sessions`. Discord expires the session on its own schedule; every
-  tick (60 s by default) re-sends it with the same token, and a token Discord rejects is
-  replaced with a fresh session.
-- **Bot** — one extra raw WebSocket that identifies as a VR client and sends
+- Account: Discord's OAuth2 flow against the Meta application (which is whitelisted for the
+  private `activities.write` scope), then `POST /users/@me/headless-sessions`. Discord expires
+  the session on its own schedule; every tick (60 s by default) re-sends it with the same token,
+  and a token Discord rejects is replaced with a fresh session.
+- Bot: one extra raw WebSocket that identifies as a VR client and sends
   `client_status: { vr: "online" }`. Discord merges the sessions of one bot, so the union
   exposes `vr` while the companion is connected.
 
-Everything that was tried and rejected — ten identify-property combinations, activity
-`platform`, custom status, `client_status` on the main session — is documented in the
-source comments next to each mechanism.
+The source comments next to each mechanism document what was tried and rejected: ten
+identify-property combinations, activity `platform`, custom status, and `client_status` on the
+main session.
 
 ---
 
@@ -305,7 +307,7 @@ src/
     index.ts       attachVrBot and the public bot API
 test/              vitest suites (TypeScript)
 examples/          runnable account and bot examples
-dist/              build output (cjs, mjs, d.ts) — generated
+dist/              build output (cjs, mjs, d.ts), generated
 ```
 
 `npm run build` emits `dist/index.*`, `dist/bot/index.*` and the CLI as `dist/cli.cjs` and
@@ -336,14 +338,14 @@ The test suite mocks `fetch` and the WebSocket, so it never touches Discord.
 
 > [!WARNING]
 > `auth.json` holds an access token **and a refresh token for your whole Discord account**. It is
-> not a scoped API key, and there is no separate password. Anyone who can read the file — root in
-> a shared container, a panel operator, a backup — can act as you until you revoke the app. Only
-> run this on a machine you control, and never paste a real login into a public console you do not
-> trust.
+> not a scoped API key, and there is no separate password. Anyone who can read the file,
+> including root in a shared container, a panel operator, or a backup, can act as you until you
+> revoke the app. Only run this on a machine you control, and never paste a real login into a
+> public console you do not trust.
 
 The default OAuth application is the one this project ships with, so every user authorizes the
 same app. If you run this for a community, create your own Discord application and pass `clientId`
-(plus `redirectUri`) — then a problem with one app does not affect everyone else.
+and `redirectUri`; then a problem with one app does not affect everyone else.
 
 This project performs the same OAuth2 flow the official Meta integration performs. It does
 not automate a user token (self-botting), modify clients, or run infrastructure for you.

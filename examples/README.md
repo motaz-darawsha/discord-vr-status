@@ -5,26 +5,26 @@ Small, runnable examples for both paths. Every folder is self-contained: `cd` in
 
 | Example | What it does | Needs |
 |---|---|---|
-| [`account-standalone`](account-standalone) | Logs in and keeps the VR badge on your own account from a local script | Node 18.17+, a terminal |
-| [`account-pterodactyl-panel`](account-pterodactyl-panel) | The same badge on a Pterodactyl panel: no TTY, persistent `auth.json`, SIGTERM cleanup | Node 18.17+, a panel |
-| [`bot-discordjs`](bot-discordjs) | Adds the badge to a discord.js bot through the silent companion session | discord.js 14+, a bot token |
+| [`account-standalone`](account-standalone) | Logs in and keeps the VR badge on your own account from a local script | Node 22.4+, a terminal |
+| [`account-pterodactyl-panel`](account-pterodactyl-panel) | The same badge on a Pterodactyl panel: no TTY, persistent `auth.json`, SIGTERM cleanup | Node 22.4+, a panel |
+| [`bot-discordjs`](bot-discordjs) | Adds the badge to a discord.js bot through the silent companion session | Node 22.4+, discord.js 14, a bot token |
 
 The examples install the tagged release:
 
 ```bash
-npm install github:motaz-darawsha/discord-vr-status#v1.0.2
+npm install github:motaz-darawsha/discord-vr-status#v1.1.0
 ```
 
 > [!WARNING]
 > Every example except the bot one acts on a real Discord account. `auth.json` holds a
-> refresh token for that account — see the threat model in [SECURITY.md](../SECURITY.md).
+> refresh token for that account. See the threat model in [SECURITY.md](../SECURITY.md).
 > Only run it on a machine you control, and stop the process (Ctrl+C / panel stop) to remove
 > the badge.
 
 ## Why the Pterodactyl example is different
 
-A panel console is not a terminal, so the CLI's built-in prompt refuses to run there. But the
-console still sends what you type to the process's stdin. The panel example therefore logs in
+A panel console is not a terminal, so the CLI's built-in prompt refuses to run there. The
+console does send what you type to the process's stdin. The panel example therefore logs in
 without any TTY: it prints the authorize URL, reads the pasted `oculus.com` redirect with
 `readline` over stdin, and saves `auth.json`. No computer or SSH required.
 

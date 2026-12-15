@@ -90,6 +90,7 @@ export async function attachVrBot(
 }
 
 export { VR_BOT_IDENTIFY, withVrBotIdentity, type ClientOptionsLike };
+export { VrStatusError } from '../errors.js';
 export { sendVrPresence, keepVrPresence, type BotClientLike, type PresencePayload };
 export {
   VrGatewaySession,
